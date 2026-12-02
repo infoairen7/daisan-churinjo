@@ -300,3 +300,81 @@ export function footprint(): HTMLCanvasElement {
   for (let i = 0; i < 9; i++) { g.fillStyle = 'rgba(0,0,0,0.5)'; g.fillRect(28, 40 + i * 9, 72, 3); }
   return c;
 }
+
+// ------------------------------------------------------------------ v3: surface detail and soft shadows
+/** Tileable value noise on a periodic lattice (cx × cy cells over the image), smooth-step interpolated. */
+function periodicNoise(size: number, cx: number, cy: number, seed: number): Float32Array {
+  let s = seed >>> 0 || 1;
+  const rnd = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return ((s >>> 0) % 100000) / 100000; };
+  const lat = new Float32Array(cx * cy);
+  for (let i = 0; i < lat.length; i++) lat[i] = rnd();
+  const out = new Float32Array(size * size);
+  const sm = (t: number) => t * t * (3 - 2 * t);
+  for (let y = 0; y < size; y++) {
+    const fy = (y / size) * cy, y0 = Math.floor(fy), ty = sm(fy - y0), y1 = (y0 + 1) % cy;
+    for (let x = 0; x < size; x++) {
+      const fx = (x / size) * cx, x0 = Math.floor(fx), tx = sm(fx - x0), x1 = (x0 + 1) % cx;
+      const a = lat[y0 * cx + x0], b = lat[y0 * cx + x1], c = lat[y1 * cx + x0], d = lat[y1 * cx + x1];
+      out[y * size + x] = (a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty;
+    }
+  }
+  return out;
+}
+function fbm(size: number, cells: number, octaves: number, seed: number, stretchY = 1): Float32Array {
+  const out = new Float32Array(size * size);
+  let amp = 1, total = 0;
+  for (let o = 0; o < octaves; o++) {
+    const c = cells << o;
+    const n = periodicNoise(size, c, Math.max(1, Math.round(c / stretchY)), seed + o * 7919);
+    for (let i = 0; i < out.length; i++) out[i] += n[i] * amp;
+    total += amp; amp *= 0.5;
+  }
+  let mn = Infinity, mx = -Infinity;
+  for (let i = 0; i < out.length; i++) { out[i] /= total; if (out[i] < mn) mn = out[i]; if (out[i] > mx) mx = out[i]; }
+  const k = 1 / (mx - mn || 1);
+  for (let i = 0; i < out.length; i++) out[i] = (out[i] - mn) * k;
+  return out;
+}
+/** Concrete detail as data (not colour), tileable: R fine grain, G blotches, B vertical leak streaks,
+ *  A damp patches. Read by the renderer's DETAIL shader in world space. */
+export function concreteDetail(size = 256): ImageData {
+  const r = fbm(size, 16, 4, 11);
+  const g = fbm(size, 4, 4, 23);
+  const streakX = fbm(size, 40, 2, 37, 14); // narrow in x, long in y
+  const streakY = fbm(size, 2, 2, 41);
+  const a = fbm(size, 3, 4, 53);
+  const img = new ImageData(size, size);
+  const d = img.data;
+  let s = 977;
+  const speck = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  for (let i = 0; i < size * size; i++) {
+    const sp = speck();
+    const fine = Math.min(1, Math.max(0, r[i] * 0.85 + (sp - 0.5) * 0.3 + (sp > 0.985 ? -0.35 : 0)));
+    const st = Math.max(0, Math.min(1, (streakX[i] - 0.55) / 0.3)) * (0.5 + 0.5 * streakY[i]);
+    d[i * 4] = fine * 255;
+    d[i * 4 + 1] = g[i] * 255;
+    d[i * 4 + 2] = st * 255;
+    d[i * 4 + 3] = a[i] * 255;
+  }
+  return img;
+}
+/** Soft contact-shadow shapes (white; the shape is in alpha): an ellipse blob and a rounded box. */
+export function shadowBlob(): HTMLCanvasElement {
+  const [c, g] = canvas(64, 64);
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,0.7)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  return c;
+}
+export function shadowBox(): HTMLCanvasElement {
+  const [c, g] = canvas(64, 64);
+  const img = g.createImageData(64, 64);
+  const edge = (t: number) => { const u = Math.min(t, 63 - t) / 18; return u >= 1 ? 1 : u * u * (3 - 2 * u); };
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+    const i = (y * 64 + x) * 4;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+    img.data[i + 3] = 255 * edge(x) * edge(y);
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}

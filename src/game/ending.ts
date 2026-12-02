@@ -111,21 +111,36 @@ export class Caretaker {
       W.t += dt;
       const k = clamp(W.t / W.dur, 0, 1);
       const e = k * k * (3 - 2 * k);
-      this.legPhase += dt * 5.2;
+      // the stride follows the distance actually covered (no skating while he eases in and out)
+      const px = this.root.position[0], pz = this.root.position[2];
+      const nx = W.from[0] + (W.to[0] - W.from[0]) * e, nz = W.from[2] + (W.to[2] - W.from[2]) * e;
+      this.legPhase += (Math.hypot(nx - px, nz - pz) / 0.62) * Math.PI;
       this.legAmt = Math.min(1, this.legAmt + dt * 3);
-      this.root.position = [W.from[0] + (W.to[0] - W.from[0]) * e, W.from[1] + Math.abs(Math.sin(this.legPhase)) * 0.025 * this.legAmt, W.from[2] + (W.to[2] - W.from[2]) * e];
+      // weight drops at each footfall and rises over the passing leg
+      const bob = (1 - Math.abs(Math.cos(this.legPhase))) * 0.03 * this.legAmt;
+      this.root.position = [nx, W.from[1] + bob, nz];
       if (k >= 1) { const cb = W.onDone; this.walkS = null; this.root.position = [W.to[0], W.from[1], W.to[2]]; cb?.(); }
     } else this.legAmt = Math.max(0, this.legAmt - dt * 4);
     if (this.legAmt > 0) {
-      const sw = Math.sin(this.legPhase) * 0.34 * this.legAmt;
-      for (const [hip, knee, sgn] of [['hip_L', 'knee_L', 1], ['hip_R', 'knee_R', -1]] as const) {
-        const h = this.inst.node(hip), kn = this.inst.node(knee);
+      const a = this.legAmt, ph = this.legPhase;
+      const sw = Math.sin(ph) * 0.36 * a;
+      for (const [hip, knee, ankle, sgn] of [['hip_L', 'knee_L', 'ankle_L', 1], ['hip_R', 'knee_R', 'ankle_R', -1]] as const) {
+        const h = this.inst.node(hip), kn = this.inst.node(knee), an = this.inst.node(ankle);
         if (h) h.quaternion = quatAxisAngle([1, 0, 0], -sw * sgn);
-        if (kn) kn.quaternion = quatAxisAngle([1, 0, 0], Math.max(0, sw * sgn) * 0.9);
+        // the knee folds while that leg swings through (lifting the foot), and stays nearly straight under load
+        const swing = Math.max(0, Math.sin(ph * 1 + (sgn > 0 ? 0.9 : 0.9 + Math.PI)));
+        if (kn) kn.quaternion = quatAxisAngle([1, 0, 0], (swing * 0.75 + 0.06) * a);
+        if (an) an.quaternion = quatAxisAngle([1, 0, 0], -swing * 0.25 * a);
       }
-      for (const [sh, sgn] of [['shoulder_L', -1], ['shoulder_R', 1]] as const) {
-        const n = this.inst.node(sh); if (n && this.armReach === 0) n.quaternion = quatAxisAngle([1, 0, 0], sw * sgn * 0.5);
+      for (const [sh, el, sgn] of [['shoulder_L', 'elbow_L', -1], ['shoulder_R', 'elbow_R', 1]] as const) {
+        if (this.armReach !== 0) continue;
+        const n = this.inst.node(sh); if (n) n.quaternion = quatMul(quatAxisAngle([1, 0, 0], sw * sgn * 0.55), quatAxisAngle([0, 0, 1], -sgn * 0.05 * a));
+        const e = this.inst.node(el); if (e) e.quaternion = quatAxisAngle([1, 0, 0], (0.12 + Math.max(0, sw * sgn) * 0.35) * a);
       }
+      // shoulders turn against the hips, the body sways over the standing leg
+      const spine = this.inst.node('spine'), pelvis = this.inst.node('pelvis');
+      if (spine) spine.quaternion = quatMul(quatAxisAngle([0, 1, 0], -sw * 0.22), quatAxisAngle([1, 0, 0], 0.04 * a));
+      if (pelvis) pelvis.quaternion = quatMul(quatAxisAngle([0, 1, 0], sw * 0.18), quatAxisAngle([0, 0, 1], Math.cos(ph) * 0.035 * a));
     }
     const TS = this.turnS;
     if (TS) {

@@ -98,15 +98,14 @@ export class Game {
   fx!: Dread;
   enc!: Encounters;
   bob = 0;
+  /** v3: look drag not yet applied (CSS px); spread over the next frames so the view turns smoothly */
+  lookPend: [number, number] = [0, 0];
   vel = 0;
   turnVel = 0;
   lookPitch = 0;
   viewW = 1;
   viewH = 1;
   colCache: Collider[] = [];
-  private frameAcc = 0;
-  private frameN = 0;
-  private fastWindows = 0;
 
   targets: Target[] = [];
   bikeTargets: Target[] = [];
@@ -174,6 +173,8 @@ export class Game {
     this.input.onAnyKey = () => { if (this.ui.touch) { this.ui.touch = false; this.refreshHints(); } };
     this.ui.onToolsButton = () => { if (this.mode === 'world' && !this.ui.isOpen()) this.openTools(); };
     this.ui.onPauseButton = () => { if ((this.mode === 'world' || this.mode === 'bedroom') && !this.ui.isOpen()) this.openPause(); };
+    this.ui.onPromptTap = () => { if (this.mode === 'world' && !this.ui.isOpen()) this.onKey({ type: 'interact' }, new KeyboardEvent('keydown')); };
+    this.input.stickEnabled = () => this.mode === 'world' && !this.ui.isOpen();
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.mode === 'world' && !this.ui.isOpen()) this.openPause();
     });
@@ -193,7 +194,13 @@ export class Game {
     window.addEventListener('orientationchange', () => setTimeout(() => this.measure(), 200));
     try { new ResizeObserver(() => this.measure()).observe(this.renderer.canvas); } catch { /* resize event is enough */ }
     const frame = (t: number) => {
-      const raw = Math.max(0, (t - (this.lastFrame || t)) / 1000);
+      requestAnimationFrame(frame);
+      this.pacer.sample(t);
+      // high-refresh screens (90/120/144 Hz): draw every 2nd (or 3rd) refresh for an even 45–72 fps instead of
+      // an uneven 60-something; weak devices that cannot hold 60 drop to an even 30 the same way
+      const since = t - (this.lastFrame || t - 1000);
+      if (!this.dbgFreeze && this.lastFrame && since < this.pacer.interval * this.pacer.divisor - this.pacer.interval * 0.5) return;
+      const raw = Math.max(0, since / 1000);
       this.fps = this.fps * 0.9 + (raw > 0 ? 1 / raw : 60) * 0.1;
       let dt = Math.min(this.maxDt, raw);
       if (this.dbgFreeze) { dt = Math.min(this.dbgBudget, this.dbgSub); this.dbgBudget -= dt; }
@@ -202,7 +209,6 @@ export class Game {
       this.tick(dt);
       // debug capture: hand back this exact frame (the drawing buffer is still intact inside the rAF callback)
       if (this.dbgGrab && this.dbgBudget <= 1e-6) { const r = this.dbgGrab; this.dbgGrab = null; r(this.renderer.canvas.toDataURL('image/jpeg', 0.93)); }
-      requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
   }
@@ -214,19 +220,64 @@ export class Game {
     this.viewW = r.width; this.viewH = r.height;
   }
 
-  /** Keep ~60 fps: lower the render resolution when frames are slow, raise it back when there is headroom. */
+  /** Frame pacing: the display's refresh interval (measured) and how many refreshes each drawn frame spans. */
+  pacer = {
+    interval: 1000 / 60, divisor: 1, deltas: [] as number[], last: 0, settled: false,
+    sample(t: number) {
+      if (this.settled) return;
+      if (this.last) { const d = t - this.last; if (d > 2 && d < 60) this.deltas.push(d); }
+      this.last = t;
+      if (this.deltas.length < 90) return;
+      // the quickest steady interval seen is the refresh (slow frames only ever make it longer)
+      const sorted = this.deltas.slice().sort((a, b) => a - b);
+      const ms = sorted[Math.floor(sorted.length * 0.2)];
+      this.interval = ms < 7.5 ? 1000 / 144 : ms < 9.5 ? 1000 / 120 : ms < 12.5 ? 1000 / 90 : ms < 15 ? 1000 / 72 : 1000 / 60;
+      // 120/144 Hz: 60/72 fps; 90 Hz: 90 if it keeps up (the governor halves it otherwise); 60 Hz: 60
+      this.divisor = this.interval < 9.5 ? 2 : 1;
+      this.settled = true;
+    },
+  };
+
+  /** Resolution / frame-rate governor ('auto' quality). Changes are rare and one step at a time: each change
+   *  reallocates the canvas, which itself costs a frame on phones, so the old every-second nudging made things
+   *  worse. Remembers levels that were too slow so it never bounces between two. */
   adaptEnabled = true;
+  private gov = { acc: 0, n: 0, slow: 0, windows: 0, fastRuns: 0, level: 2, failedAt: new Map<number, number>(), lowRuns: 0, holdUntil: 0, halvedAt: 0 };
+  static readonly LEVELS = [1.0, 0.875, 0.75, 0.66, 0.58, 0.5];
   private adapt(raw: number) {
-    if (!this.adaptEnabled) return;
-    if (raw <= 0 || raw > 0.25 || this.paused || document.hidden) return;
-    this.frameAcc += raw; this.frameN++;
-    if (this.frameAcc < 1.0) return;
-    const avg = this.frameAcc / this.frameN;
-    this.frameAcc = 0; this.frameN = 0;
-    const r = this.renderer;
-    if (avg > 1 / 50 && r.dynamicScale > 0.5) { r.dynamicScale = Math.max(0.5, r.dynamicScale * 0.85); this.fastWindows = 0; }
-    else if (avg < 1 / 58) { if (++this.fastWindows >= 3 && r.dynamicScale < 1) { r.dynamicScale = Math.min(1, r.dynamicScale * 1.08); this.fastWindows = 0; } }
-    else this.fastWindows = 0;
+    if (!this.adaptEnabled || this.settings.quality !== 'auto' || !this.pacer.settled) return;
+    if (raw <= 0 || raw > 0.25 || this.paused || document.hidden || this.ui.isOpen() || this.mode === 'title') return;
+    const now = performance.now();
+    if (now < this.gov.holdUntil) return;
+    const g = this.gov, target = this.pacer.interval * this.pacer.divisor / 1000;
+    g.acc += raw; g.n++; if (raw > target * 1.35) g.slow++;
+    if (g.acc < 2.0) return;
+    const avg = g.acc / g.n, slowRatio = g.slow / g.n;
+    g.acc = 0; g.n = 0; g.slow = 0;
+    const r = this.renderer, L = Game.LEVELS;
+    const tooSlow = avg > target * 1.16 || slowRatio > 0.22;
+    const roomy = avg < target * 1.04 && slowRatio < 0.04;
+    if (tooSlow) {
+      g.fastRuns = 0;
+      g.failedAt.set(g.level, now);
+      if (this.pacer.divisor === 1 && this.pacer.interval < 12.5) { this.pacer.divisor = 2; g.halvedAt = now; g.holdUntil = now + 1500; return; } // 90 Hz: an even 45 first
+      if (g.level < L.length - 1) { g.level++; r.dynamicScale = L[g.level]; g.holdUntil = now + 1500; return; }
+      // smallest picture and still slow for a while: an even 30 fps reads better than a jittery 40
+      if (++g.lowRuns >= 3 && this.pacer.divisor === 1) { this.pacer.divisor = 2; g.halvedAt = now; g.lowRuns = 0; g.holdUntil = now + 1500; }
+      return;
+    }
+    g.lowRuns = 0;
+    if (roomy) {
+      // running at half rate because it was too slow: after a calm minute, try the full rate again
+      if (g.halvedAt && this.pacer.divisor === 2 && now - g.halvedAt > 60000) {
+        this.pacer.divisor = 1; g.halvedAt = 0; g.fastRuns = 0; g.holdUntil = now + 1500; return;
+      }
+      if (++g.fastRuns < 4 || g.level === 0) return;
+      // do not climb back to a level that was too slow in the last 45 s
+      const failed = g.failedAt.get(g.level - 1);
+      if (failed !== undefined && now - failed < 45000) return;
+      g.fastRuns = 0; g.level--; r.dynamicScale = L[g.level]; g.holdUntil = now + 1500;
+    } else g.fastRuns = 0;
   }
 
   private tick(dt: number) {
@@ -258,12 +309,13 @@ export class Game {
     this.updateTarget();
     this.updateCard(dt);
     this.watchers(dt);
+    this.applyLook(dt);
     // camera
     const auto = this.mode === 'world' && this.current ? this.autoPitch(this.current) : 0;
     const targetPitch = Math.abs(this.lookPitch) > 0.02 ? this.lookPitch : auto;
     this.pitch = lerp(this.pitch, targetPitch, Math.min(1, dt * (Math.abs(this.lookPitch) > 0.02 ? 20 : 5)));
     let q = quatYawPitch(this.yaw, this.pitch);
-    let p: V3 = [this.pos[0], this.pos[1] + Math.sin(this.bob) * 0.012, this.pos[2]];
+    let p: V3 = [this.pos[0], this.pos[1] + (this.settings.headBob ? Math.sin(this.bob) * 0.012 : 0), this.pos[2]];
     if (this.camOverride) {
       const o = this.camOverride;
       o.k = Math.min(1, o.k + dt * o.speed);
@@ -302,18 +354,21 @@ export class Game {
   private movePlayer(dt: number) {
     const h = this.input.held;
     // turning: snappy exponential ramp (no strafing; A/D always turn)
-    const turnTarget = ((h.left ? 1 : 0) - (h.right ? 1 : 0)) * TURN;
+    const ax = this.input.axis;
+    const keyTurn = (h.left ? 1 : 0) - (h.right ? 1 : 0);
+    const turnTarget = (keyTurn !== 0 ? keyTurn : ax.turn) * TURN;
     this.turnVel += (turnTarget - this.turnVel) * (1 - Math.exp(-dt * 18));
     if (Math.abs(this.turnVel) < 1e-3 && turnTarget === 0) this.turnVel = 0;
     this.yaw += this.turnVel * dt;
-    const dirMove = (h.fwd ? 1 : 0) - (h.back ? 1 : 0);
+    const keyMove = (h.fwd ? 1 : 0) - (h.back ? 1 : 0);
+    const dirMove = keyMove !== 0 ? keyMove : ax.move;
     const held = this.world.bikeMode === 'held';
     const top = (held ? PUSH : WALK) * (h.run ? RUN_MUL : 1) * (dirMove < 0 ? 0.75 : 1);
     const target = dirMove * top;
     const rate = Math.abs(target) > Math.abs(this.vel) && Math.sign(target) === Math.sign(this.vel || target) ? ACCEL : DECEL;
     if (this.vel < target) this.vel = Math.min(target, this.vel + rate * dt);
     else if (this.vel > target) this.vel = Math.max(target, this.vel - rate * dt);
-    if (dirMove !== 0 && Math.abs(this.lookPitch) > 0) this.lookPitch *= Math.exp(-dt * 1.6); // walking re-centres a manual look
+    if (Math.abs(dirMove) > 0.2 && Math.abs(this.lookPitch) > 0) this.lookPitch *= Math.exp(-dt * 1.6 * Math.abs(dirMove)); // walking re-centres a manual look
     let moved = 0;
     if (Math.abs(this.vel) > 1e-4) {
       const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
@@ -355,8 +410,24 @@ export class Game {
   /** Drag-to-look (optional aid; every action stays reachable with the keys alone). */
   private onLook(dx: number, dy: number) {
     if (this.mode !== 'world' || this.ui.isOpen()) return;
-    this.yaw -= dx * LOOK_YAW;
-    this.lookPitch = clamp(this.lookPitch - dy * LOOK_PITCH, -0.7, 0.55);
+    this.lookPend[0] += dx; this.lookPend[1] += dy;
+  }
+
+  /** Spread the collected look drag over a few frames (touch events arrive unevenly; applying them as they come
+   *  makes the view step). A mouse is precise already, so it gets only a touch of smoothing. */
+  private applyLook(dt: number) {
+    const pend = this.lookPend;
+    if (pend[0] === 0 && pend[1] === 0) return;
+    if (this.mode !== 'world' || this.ui.isOpen()) { pend[0] = 0; pend[1] = 0; return; }
+    const tau = this.input.lookIsMouse ? 0.012 : 0.05;
+    const k = dt > 0 ? 1 - Math.exp(-dt / tau) : 0;
+    const dx = pend[0] * k, dy = pend[1] * k;
+    pend[0] -= dx; pend[1] -= dy;
+    if (Math.abs(pend[0]) < 0.02) pend[0] = 0;
+    if (Math.abs(pend[1]) < 0.02) pend[1] = 0;
+    const sens = Math.pow(2, (this.settings.lookSens - 0.5) * 2); // 0.5x … 2x
+    this.yaw -= dx * LOOK_YAW * sens;
+    this.lookPitch = clamp(this.lookPitch - dy * LOOK_PITCH * sens, -0.7, 0.55);
   }
 
   private refreshColliders() { this.colCache = this.world.colliders.filter((c) => !c.enabled || c.enabled()); }
@@ -596,9 +667,14 @@ export class Game {
     this.world.reduceFlash = s.reduceFlash;
     this.ui.subtitles = s.subtitles;
     document.documentElement.classList.toggle('large-text', s.largeText);
-    this.renderer.maxPixelRatio = s.quality === 'low' ? 1 : s.quality === 'mid' ? 1.5 : 2;
-    this.renderer.pixelBudget = s.quality === 'low' ? 1.0 : s.quality === 'mid' ? 2.0 : 3.6;
-    this.renderer.dynamicScale = 1;
+    // 'auto' starts at the old 'mid' sharpness (pixel ratio 1.5) and the governor moves it between 1.0 and 2.0
+    const q = s.quality;
+    this.renderer.maxPixelRatio = q === 'low' ? 1 : q === 'mid' ? 1.5 : 2;
+    this.renderer.pixelBudget = q === 'low' ? 1.0 : q === 'mid' ? 2.0 : q === 'high' ? 3.6 : 2.4;
+    this.renderer.dynamicScale = q === 'auto' ? Game.LEVELS[this.gov.level] : 1;
+    this.renderer.setQuality(q === 'auto' ? 'mid' : q);
+    this.input.stickMode = s.stick;
+    document.documentElement.classList.toggle('ctl-pad', !s.stick);
   }
   openSettings(after: () => void) {
     this.ui.settings({ ...this.settings }, (s) => { this.settings = { ...s, lang: this.settings.lang, warned: this.settings.warned }; writeSettings(this.settings); this.applySettings(); },
@@ -1507,6 +1583,7 @@ export class Game {
       this.caretakerTpl = tpl;
       if (this.caretaker) this.caretaker.root.parent?.remove(this.caretaker.root);
       this.caretaker = new Caretaker(tpl);
+      this.caretaker.root.add(this.world.contactShadow(0.85, 0.7));
       this.caretaker.root.visible = false;
       this.world.scene.root.add(this.caretaker.root);
       this.renderer.prepare(this.caretaker.root);
@@ -1949,7 +2026,8 @@ export class Game {
       step: (sec: number) => new Promise<string>((res) => { g.dbgBudget = sec; g.dbgGrab = res; }),
       cam: (pos: V3 | null, yaw = 0, pitch = 0, fov = 0) => { g.dbgCam = pos ? { pos, quat: quatYawPitch(yaw, pitch), fov: fov || undefined } : null; },
       advance: (sec: number) => new Promise<void>((res) => { g.dbgBudget += sec; const chk = () => (g.dbgBudget <= 1e-6 ? requestAnimationFrame(() => res()) : requestAnimationFrame(chk)); chk(); }),
-      noAdapt: () => { g.adaptEnabled = false; g.renderer.dynamicScale = 1; },
+      noAdapt: () => { g.adaptEnabled = false; g.renderer.dynamicScale = g.settings.quality === 'auto' ? Game.LEVELS[2] : 1; },
+      pacing: () => ({ interval: g.pacer.interval, divisor: g.pacer.divisor, settled: g.pacer.settled, level: g.gov.level, scale: g.renderer.dynamicScale, fps: g.fps }),
       fx: () => g.fx,
       enc: () => g.enc,
       jump: (floor: number) => {

@@ -46,8 +46,17 @@ export interface Settings {
   reduceFlash: boolean;
   subtitles: boolean;
   largeText: boolean;
-  quality: 'low' | 'mid' | 'high';
+  /** 'auto' picks the resolution from how fast this device actually draws (v3) */
+  quality: 'auto' | 'low' | 'mid' | 'high';
   caretakerHi: boolean;
+  /** v3: drag-to-look speed, 0..1 (0.5 = standard) */
+  lookSens: number;
+  /** v3: slight up-and-down sway while walking */
+  headBob: boolean;
+  /** v3: touch movement with an analog stick (false = the four buttons) */
+  stick: boolean;
+  /** settings revision (v3 resets the graphics choice to 'auto' once) */
+  rev?: number;
   /** null = follow the browser language */
   lang: 'ja' | 'en' | null;
   /** the content notice has been shown once */
@@ -61,7 +70,8 @@ const KEY_SETTINGS = 'parking3.settings.v1';
 const KEY_RECORDS = 'parking3.records.v1';
 
 export const DEFAULT_SETTINGS: Settings = {
-  master: 0.7, sfx: 1, amb: 1, music: 0.8, jumpScare: true, reduceFlash: true, subtitles: true, largeText: false, quality: 'mid', caretakerHi: false, lang: null, warned: false,
+  master: 0.7, sfx: 1, amb: 1, music: 0.8, jumpScare: true, reduceFlash: true, subtitles: true, largeText: false, quality: 'auto', caretakerHi: false, lang: null, warned: false,
+  lookSens: 0.5, headBob: true, stick: true, rev: 3,
 };
 
 let storageOk: boolean | null = null;
@@ -110,7 +120,11 @@ export function writeSave(s: SaveData) { s.savedAt = Date.now(); write(KEY_SAVE,
 export function clearSave() { remove(KEY_SAVE); }
 
 export function loadSettings(): Settings {
-  return { ...DEFAULT_SETTINGS, ...(read<Partial<Settings>>(KEY_SETTINGS) || {}) };
+  const stored = read<Partial<Settings>>(KEY_SETTINGS) || {};
+  const s = { ...DEFAULT_SETTINGS, ...stored };
+  // settings saved before v3 all carry the old default 'mid': let the new automatic choice take over once
+  if (!stored.rev || stored.rev < 3) { s.quality = 'auto'; s.rev = 3; }
+  return s;
 }
 export function writeSettings(s: Settings) { write(KEY_SETTINGS, s); }
 

@@ -1,5 +1,8 @@
 // Keyboard + touch input. W/S move, A/D turn (never strafe), Space = one action per press.
-// Touch: a separate D-pad (own pointer ids) and world taps for the double-tap rule (§10).
+// Touch (v3): an analog stick in the lower-left (up/down = walk, left/right = turn, both at once is fine);
+// the four-button D-pad remains as an option. Drag anywhere else to look; world taps keep the double-tap rule (§10).
+// Look deltas are only collected here — the game spreads them over frames so the view turns smoothly even when
+// touch events arrive unevenly (Android sends 60–240 per second, never in step with the display).
 
 export type MoveKey = 'fwd' | 'back' | 'left' | 'right';
 type Held = Record<MoveKey, boolean> & { run: boolean };
@@ -10,6 +13,12 @@ export type KeyAction =
 
 export class Input {
   held: Held = { fwd: false, back: false, left: false, right: false, run: false };
+  /** analog stick: move -1..1 (forward +), turn -1..1 (left +); 0 when the stick is not held */
+  axis = { move: 0, turn: 0 };
+  /** touch movement with the stick (false = the four buttons); set from the settings */
+  stickMode = true;
+  /** the last look drag came from a mouse (smoothed less: a mouse is already precise) */
+  lookIsMouse = false;
   onLook: (dx: number, dy: number) => void = () => {};
   private keyHeld = new Set<string>();
   private padHeld: Record<MoveKey, Set<number>> = { fwd: new Set(), back: new Set(), left: new Set(), right: new Set() };
@@ -29,32 +38,84 @@ export class Input {
     try { if (window.matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0) queueMicrotask(() => this.setTouch()); } catch { /* ignore */ }
     window.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') this.setTouch(); }, { capture: true });
 
-    // world taps + drag-to-look (separate pointer ids from the D-pad)
+    // analog stick: a thumb anywhere in the lower-left zone becomes the stick centre
+    const stickEl = document.getElementById('stick');
+    const knob = stickEl?.querySelector<HTMLElement>('.knob') || null;
+    let stick: { id: number; cx: number; cy: number; x0: number; y0: number; t0: number; far: number } | null = null;
+    const STICK_R = 54;
+    const placeStick = (cx: number, cy: number) => {
+      if (!stickEl) return;
+      stickEl.style.left = `${cx}px`; stickEl.style.top = `${cy}px`; stickEl.style.bottom = 'auto';
+    };
+    const restStick = () => {
+      if (!stickEl) return;
+      stickEl.classList.remove('is-active'); stickEl.style.left = ''; stickEl.style.top = ''; stickEl.style.bottom = '';
+      if (knob) knob.style.transform = '';
+    };
+    const stickMove = (x: number, y: number) => {
+      if (!stick) return;
+      let dx = x - stick.cx, dy = y - stick.cy;
+      stick.far = Math.max(stick.far, Math.hypot(x - stick.x0, y - stick.y0));
+      const d = Math.hypot(dx, dy);
+      if (d > STICK_R) { dx *= STICK_R / d; dy *= STICK_R / d; }
+      if (knob) knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      // dead zone, then a gentle curve: small thumb movements give fine turns, the rim gives full speed
+      const shape = (v: number) => { const a = Math.abs(v); if (a < 0.14) return 0; const k = (a - 0.14) / 0.86; return Math.sign(v) * Math.pow(Math.min(1, k), 1.35); };
+      this.axis.move = shape(-dy / STICK_R);
+      this.axis.turn = shape(-dx / STICK_R);
+    };
+    const stickEnd = (e: PointerEvent) => {
+      if (!stick || stick.id !== e.pointerId) return false;
+      const tap = stick.far < 12 && performance.now() - stick.t0 < 300;
+      stick = null; this.axis.move = 0; this.axis.turn = 0; restStick();
+      if (tap) this.onTap(e.clientX, e.clientY, 'touch');
+      return true;
+    };
+    this.stickZone = (x: number, y: number) => {
+      const r = canvas.getBoundingClientRect();
+      return x - r.left < r.width * 0.42 && y - r.top > r.height * 0.36;
+    };
+
+    // world taps + drag-to-look (separate pointer ids from the stick / D-pad)
     let down: { id: number; x: number; y: number; t: number; type: string } | null = null;
     let drag: { id: number; x: number; y: number } | null = null;
     canvas.addEventListener('pointerdown', (e) => {
       if (e.pointerType !== 'mouse') this.setTouch();
+      if (e.pointerType !== 'mouse' && this.stickMode && this.stickEnabled() && !stick && this.stickZone(e.clientX, e.clientY)) {
+        const r = canvas.getBoundingClientRect();
+        // keep the whole ring on screen
+        const cx = Math.min(Math.max(e.clientX, r.left + STICK_R + 10), r.right - STICK_R - 10);
+        const cy = Math.min(Math.max(e.clientY, r.top + STICK_R + 10), r.bottom - STICK_R - 10);
+        stick = { id: e.pointerId, cx, cy, x0: e.clientX, y0: e.clientY, t0: performance.now(), far: 0 };
+        placeStick(cx, cy); stickEl?.classList.add('is-active');
+        stickMove(e.clientX, e.clientY);
+        try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+        return;
+      }
       down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), type: e.pointerType };
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
       try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     });
     canvas.addEventListener('pointermove', (e) => {
+      if (stick && stick.id === e.pointerId) { stickMove(e.clientX, e.clientY); return; }
       if (!drag || drag.id !== e.pointerId) return;
       if (e.pointerType === 'mouse' && e.buttons === 0) { drag = null; return; }
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       drag.x = e.clientX; drag.y = e.clientY;
       // ignore the first few pixels so a tap never turns the view
       if (down && down.id === e.pointerId && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8) return;
-      if (dx || dy) this.onLook(dx, dy);
+      if (dx || dy) { this.lookIsMouse = e.pointerType === 'mouse'; this.onLook(dx, dy); }
     });
     canvas.addEventListener('pointerup', (e) => {
+      if (stickEnd(e)) return;
       if (drag?.id === e.pointerId) drag = null;
       if (!down || down.id !== e.pointerId) return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       if (moved <= 20 && performance.now() - down.t < 450) this.onTap(e.clientX, e.clientY, down.type);
       down = null;
     });
-    canvas.addEventListener('pointercancel', () => { down = null; drag = null; });
+    canvas.addEventListener('pointercancel', (e) => { if (stick?.id === e.pointerId) { stick = null; this.axis.move = 0; this.axis.turn = 0; restStick(); } down = null; drag = null; });
+    this.releaseStick = () => { stick = null; this.axis.move = 0; this.axis.turn = 0; restStick(); };
     for (const ev of ['touchstart', 'touchend', 'touchmove', 'gesturestart', 'dblclick'] as const) {
       canvas.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
     }
@@ -76,6 +137,12 @@ export class Input {
       btn.addEventListener('contextmenu', (e) => e.preventDefault());
     });
   }
+
+  /** is (x, y) in the lower-left area that starts the stick (set up in the constructor) */
+  stickZone: (x: number, y: number) => boolean = () => false;
+  /** the game says whether moving is possible right now (no stick during menus and cutscenes) */
+  stickEnabled: () => boolean = () => true;
+  releaseStick: () => void = () => {};
 
   private setTouch() {
     if (!this.touchMode) { this.touchMode = true; document.documentElement.classList.add('is-touch'); }
@@ -133,6 +200,7 @@ export class Input {
   }
 
   releaseAll() {
+    this.releaseStick();
     this.keyHeld.clear();
     for (const s of Object.values(this.padHeld)) s.clear();
     this.dpad.querySelectorAll('.is-down').forEach((b) => b.classList.remove('is-down'));

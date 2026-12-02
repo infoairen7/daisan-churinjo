@@ -137,6 +137,7 @@ export class World {
     this.renderer = renderer;
     const s = this.scene;
     s.root.add(this.exterior, this.outside, this.floorContent);
+    this.initSurfaces();
     this.buildShell();
     this.buildElevator();
     this.buildFixtures(images);
@@ -151,6 +152,55 @@ export class World {
       this.colorMats[c] = m;
     }
   }
+
+  // ------------------------------------------------------------------ v3: surfaces and contact shadows
+  private shadowMats!: Record<'rack' | 'pillar' | 'bike' | 'wheel' | 'thing', Material>;
+  /** Concrete detail on the bare concrete / plum surfaces, and the materials for soft contact shadows. */
+  private initSurfaces() {
+    const tex = new Texture(C.concreteDetail(256));
+    tex.srgb = false; tex.clamp = false; tex.mipmaps = true;
+    this.renderer.detailTex = tex;
+    const detail: Record<string, Material['detail']> = {
+      concrete: { tile: 2.4, strength: 0.6, wet: 0.85, ao: 0.55 },
+      concrete_dark: { tile: 2.4, strength: 0.5, wet: 0.6, ao: 0.4 },
+      plum: { tile: 2.4, strength: 0.32, wet: 0, ao: 0.45 },
+    };
+    for (const name of ['floor_shell', 'outdoor_exit', 'elevator_animated']) {
+      for (const m of this.t[name]?.materials || []) if (detail[m.name]) m.detail = detail[m.name];
+    }
+    const blob = C.texFromCanvas(C.shadowBlob()), box = C.texFromCanvas(C.shadowBox());
+    const mk = (name: string, t: Texture, a: number) => {
+      const m = new Material('shadow_' + name);
+      m.unlit = true; m.transparent = true; m.depthWrite = false; m.doubleSided = true; m.renderOrder = -1;
+      m.color = [0, 0, 0, a]; m.map = t;
+      return m;
+    };
+    this.shadowMats = { rack: mk('rack', box, 0.3), pillar: mk('pillar', box, 0.42), bike: mk('bike', blob, 0.42), wheel: mk('wheel', blob, 0.62), thing: mk('thing', blob, 0.5) };
+  }
+
+  /** Flat quads just above the floor (x, z centre; sx, sz size; ry turn about Y). */
+  private flatQuads(list: [number, number, number, number, number?][], y: number): Geometry {
+    const P: number[] = [], N: number[] = [], U: number[] = [], I: number[] = [];
+    for (const [x, z, sx, sz, ry = 0] of list) {
+      const c = Math.cos(ry), sn = Math.sin(ry), b = P.length / 3;
+      for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+        const lx = (u - 0.5) * sx, lz = (v - 0.5) * sz;
+        P.push(x + lx * c + lz * sn, y, z - lx * sn + lz * c); N.push(0, 1, 0); U.push(u, v);
+      }
+      I.push(b, b + 2, b + 1, b, b + 3, b + 2);
+    }
+    return new Geometry(new Float32Array(P), new Float32Array(N), new Float32Array(U), new Uint32Array(I));
+  }
+
+  /** A bicycle's contact shadow in its own frame (length along local X): one long blob + two tyre spots. */
+  bikeShadow(): Node {
+    const n = new Node('bike_shadow');
+    n.add(meshNode('shadow', this.flatQuads([[0, 0, 1.95, 0.62]], 0.008), this.shadowMats.bike));
+    n.add(meshNode('shadow', this.flatQuads([[0.52, 0, 0.42, 0.16], [-0.53, 0, 0.42, 0.16]], 0.01), this.shadowMats.wheel));
+    return n;
+  }
+  /** A soft round shadow for a standing object (the caretaker, the payment machine). */
+  contactShadow(sx: number, sz: number): Node { return meshNode('shadow', this.flatQuads([[0, 0, sx, sz]], 0.009), this.shadowMats.thing); }
 
   // ------------------------------------------------------------------ construction
   private buildShell() {
@@ -231,6 +281,7 @@ export class World {
     // payment terminal (display faces -Z)
     this.terminal = this.t.payment_terminal.instantiate().root;
     this.terminal.position = [-4.6, 0, 5.1];
+    this.terminal.add(this.contactShadow(0.95, 0.8));
     this.scene.root.add(this.terminal);
     // noticeboard: freestanding board facing -Z at NOTICEBOARD (4.5, 1.4, 5.2)
     this.rulesImage = images.operating_rules;
@@ -243,7 +294,7 @@ export class World {
     const face = meshNode('face', planeGeometry(1.2, 0.926), this.noticeMat); face.position = [0, 1.4, -0.015]; face.quaternion = quatAxisAngle([0, 1, 0], Math.PI);
     const legL = meshNode('leg', boxGeometry(0.05, 0.9, 0.05), steel); legL.position = [-0.55, 0.45, 0.02];
     const legR = meshNode('leg', boxGeometry(0.05, 0.9, 0.05), steel); legR.position = [0.55, 0.45, 0.02];
-    board.add(frame, face, legL, legR);
+    board.add(frame, face, legL, legR, meshNode('shadow', this.flatQuads([[0, 0.02, 1.5, 0.4]], 0.006), this.shadowMats.rack));
     this.notice = board;
     this.scene.root.add(board);
     // floor signs (pack signage PNGs) on the south wall either side of the EV and on the north wall
@@ -297,7 +348,7 @@ export class World {
     this.dupBike.root.visible = false;
     const tagMat = new Material('dup_plate'); tagMat.map = C.texFromCanvas(C.idPlate(MY_SPACE)); tagMat.roughness = 0.7; tagMat.emissive = [0.06, 0.06, 0.055];
     const tag = meshNode('dup_plate', planeGeometry(0.26, 0.13), tagMat); tag.position = [-0.62, 0.62, 0.0]; tag.quaternion = quatAxisAngle([0, 1, 0], -Math.PI / 2);
-    this.dupBike.root.add(tag);
+    this.dupBike.root.add(tag, this.bikeShadow());
     this.scene.root.add(this.dupBike.root);
     // 7F: the space number scratched into the north wall, again and again
     const sm = new Material('scrawl'); sm.map = C.texFromCanvas(C.scrawl(MY_SPACE)); sm.transparent = true; sm.roughness = 1; sm.depthWrite = false;
@@ -389,6 +440,13 @@ export class World {
       }
     }
     this.racks.add(meshNode('posts', mergeGeometries(posts), steel));
+    // contact shadows: under every rack, and around the foot of each pillar
+    const rackQ: [number, number, number, number][] = [];
+    for (const row of ['A', 'B'] as const) for (let s = 1; s <= 6; s++) rackQ.push([SLOT_X[row], slotZ(s), 2.15, 0.66]);
+    this.racks.add(meshNode('rack_shadows', this.flatQuads(rackQ, 0.006), this.shadowMats.rack));
+    const pillarQ: [number, number, number, number][] = [];
+    for (const x of [-3.05, 3.05]) for (const z of [-4.4, 0, 4.0]) pillarQ.push([x, z, 1.15, 1.15]);
+    this.racks.add(meshNode('pillar_shadows', this.flatQuads(pillarQ, 0.005), this.shadowMats.pillar));
     this.scene.root.add(this.racks);
   }
 
@@ -399,6 +457,7 @@ export class World {
     this.bike517 = this.t.bicycle_city_basket.instantiate((m) => (m === src ? cream : m));
     this.bike517.root.extras = { id: '517', countable: false };
     this.bike517Mixer = new Mixer(this.bike517);
+    this.bike517.root.add(this.bikeShadow());
     this.scene.root.add(this.bike517.root);
     this.placeBikeParked();
   }
@@ -556,6 +615,13 @@ export class World {
     for (const [mat, list] of groups) {
       const g = mergeGeometries(list); this.floorGeoms.push(g);
       this.floorContent.add(meshNode('bikes', g, mat));
+    }
+    // contact shadows under the parked bikes (one long soft blob + a darker spot under each tyre)
+    if (bikes.length) {
+      const body = this.flatQuads(bikes.map((b) => [SLOT_X[b.row], slotZ(b.slot), 1.95, 0.62]), 0.008);
+      const tyres = this.flatQuads(bikes.flatMap((b) => [[SLOT_X[b.row] + 0.52, slotZ(b.slot), 0.42, 0.16], [SLOT_X[b.row] - 0.53, slotZ(b.slot), 0.42, 0.16]] as [number, number, number, number][]), 0.01);
+      this.floorGeoms.push(body, tyres);
+      this.floorContent.add(meshNode('bike_shadows', body, this.shadowMats.bike), meshNode('tyre_shadows', tyres, this.shadowMats.wheel));
     }
     for (const [color, list] of tags) {
       const m = new Material('tag_' + color); m.map = C.texFromCanvas(C.colorTag(color as any)); m.roughness = 0.7;

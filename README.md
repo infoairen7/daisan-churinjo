@@ -18,17 +18,18 @@
 - **怖さの作り**：下の階ほど暗く弱っていく照明、コンクリートに響く足音とノック、階ごとに一度だけ起きる異変（通路の奥に停まっている「自分の自転車」、扉の内側に増えていく手形など）、場面で変わるBGM、画面の向こうから飛びかかってくる管理人。
 - **Xでポスト**：ゲームオーバーやクリアの画面から、どのフロアまで進んだか・誤答の回数・クリア記録をXに投稿できます。
 - **日本語 / English**：ブラウザの言語で自動で切り替わり、タイトル画面と設定からも変えられます。
-- PCはキーボード、スマホは十字キーとダブルタップ（横画面推奨）。外部ライブラリを使わない自前の WebGL2 エンジンで動いています。
+- PCはキーボード、スマホは左下のスティックと画面ドラッグ（横画面推奨。設定で十字キーにも切り替え可）。外部ライブラリを使わない自前の WebGL2 エンジンで動いています。
+- Ver.2.1：スマホでの動きと画質を改善。視点はなめらかに、高リフレッシュレート画面では一定のフレームレートで、重い端末では解像度を少しずつ下げて保ちます（設定の「描画品質：自動」）。コンクリートの汚れや濡れた床、物の足元の影を追加。
 
 ## 操作
 
 | 操作 | PC | スマホ |
 | --- | --- | --- |
-| 前進／後退 | W／S（↑／↓）長押し | 十字キー 上／下 |
-| 向きを変える | A／D（←／→） | 十字キー 左／右 |
+| 前進／後退 | W／S（↑／↓）長押し | 左下を親指で 上／下（スティック） |
+| 向きを変える | A／D（←／→） | 左下を親指で 左／右（歩きながらでも可） |
 | 早歩き | Shift | ― |
-| 見回す（任意） | マウスでドラッグ | 画面をドラッグ |
-| 調べる・選ぶ | Space | 同じ対象をダブルタップ |
+| 見回す（任意） | マウスでドラッグ | 画面の右側をドラッグ（速さは設定で変更可） |
+| 調べる・選ぶ | Space | 画面下の表示をタップ、または対象をダブルタップ |
 | 道具 | I | 「道具」ボタン |
 | 照合盤の数字 | 1〜5、Backspace で「閉」（1Fの行先「10」は 0） | 各ボタンをダブルタップ |
 | 遭遇場面の選択 | 1〜3、または W／S と Space | 選択肢をダブルタップ |
@@ -96,6 +97,7 @@ It's 11 p.m. and you only came back for your bike on the tenth floor. A power cu
 - Contains sudden loud sounds, flashes and jump scares. You can tone them down in Settings.
 - Post how far you got to X from the game over and ending screens.
 - Japanese and English (picked from your browser language; switch on the title screen or in Settings).
-- Keyboard on PC; D-pad and double-tap on phones (landscape recommended). Custom WebGL2 engine, no external libraries.
+- Keyboard on PC; on phones an analog stick in the lower left plus drag to look (landscape recommended; the old D-pad is in Settings). Custom WebGL2 engine, no external libraries.
+- Ver.2.1: smoother on phones — the view turns smoothly, high-refresh screens get an even frame rate, slower devices lower the resolution step by step instead of stuttering (Settings → Graphics: Auto). Concrete stains, damp floors and contact shadows.
 - Build: `npm install && npm run build:web` (Node 18+). Tests: `npm run build:debug`, then `tools/playtest*.mjs` (Playwright).
 - License: MIT. Code, text and music made with the help of Claude, Anthropic's AI.

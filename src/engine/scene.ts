@@ -66,6 +66,10 @@ export class Material {
   fog = true;
   toneMapped = true;
   renderOrder = 0;
+  /** v3: world-space concrete detail (stains, grain, damp patches, corner shading) — see Renderer.detailTex.
+   *  tile: metres per repeat of the fine layer; strength: colour variation 0..1; wet: damp floor patches 0..1;
+   *  ao: darkening where walls meet the floor and ceiling 0..1 */
+  detail: { tile: number; strength: number; wet: number; ao: number } | null = null;
   constructor(name = 'mat') { this.name = name; }
   clone(name = this.name): Material {
     const m = new Material(name);
@@ -138,6 +142,18 @@ export class Camera {
   near = 0.05;
   far = 80;
   aspect = 1;
+  /** The scenes are framed for 16:9 with a 65° vertical view. A phone held sideways (~2.2:1) would turn that into a
+   *  110° horizontal fisheye, and portrait into a 32° keyhole; scale every fov (zooms keep their ratio) so the
+   *  horizontal view stays between 62° and 96°. */
+  effectiveFov(): number {
+    const tb = Math.tan((65 * Math.PI) / 360);
+    const hBase = 2 * Math.atan(tb * this.aspect);
+    const HMAX = (96 * Math.PI) / 180, HMIN = (62 * Math.PI) / 180, VMAX = (96 * Math.PI) / 180;
+    let k = 1;
+    if (hBase > HMAX) k = Math.tan(HMAX / 2) / this.aspect / tb;
+    else if (hBase < HMIN) k = Math.min(Math.tan(VMAX / 2), Math.tan(HMIN / 2) / this.aspect) / tb;
+    return k === 1 ? this.fov : 2 * Math.atan(Math.tan(this.fov / 2) * k);
+  }
   view: M4 = m4();
   proj: M4 = m4();
   viewProj: M4 = m4();
@@ -145,7 +161,7 @@ export class Camera {
   update() {
     const world = m4Compose(m4(), this.position, this.quaternion, [1, 1, 1]);
     m4Invert(this.view, world);
-    m4Perspective(this.proj, this.fov, this.aspect, this.near, this.far);
+    m4Perspective(this.proj, this.effectiveFov(), this.aspect, this.near, this.far);
     m4Mul(this.viewProj, this.proj, this.view);
     m4Invert(this.invViewProj, this.viewProj);
   }

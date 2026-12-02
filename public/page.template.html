@@ -68,10 +68,24 @@ kbd { font-family: var(--font); font-size: 0.85em; font-weight: 700; border: 1px
 #toast.is-out { opacity: 0; }
 #caption { position: absolute; left: 50%; bottom: calc(var(--sa-b) + 92px); transform: translateX(-50%); color: var(--muted); font-size: 0.9em; letter-spacing: 0.08em; z-index: 8; pointer-events: none; text-shadow: 0 1px 3px #000; }
 
-/* D-pad: touch only, each key 52 CSS px */
+/* D-pad: touch only, each key 52 CSS px — v3: an option; the analog stick below is the default */
 #dpad { position: absolute; left: var(--sa-l); bottom: var(--sa-b); display: none; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px); gap: 6px; z-index: 4; touch-action: none; }
-.is-touch #dpad { display: grid; }
+.is-touch.ctl-pad #dpad { display: grid; }
 #app.mode-title #dpad { display: none; }
+/* analog stick (v3): drawn where the thumb lands in the lower-left; rests faintly as a reminder */
+#stick { position: absolute; left: calc(var(--sa-l) + 70px); bottom: calc(var(--sa-b) + 70px); width: 108px; height: 108px; transform: translate(-50%, 50%); display: none; z-index: 3; pointer-events: none; opacity: 0.42; transition: opacity 160ms; }
+#stick.is-active { transform: translate(-50%, -50%); opacity: 0.95; transition: none; }
+.is-touch:not(.ctl-pad) #stick { display: block; }
+#app.mode-title #stick, #app.is-cutscene #stick { display: none; }
+#stick .base { position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(240,235,221,0.5); background: radial-gradient(circle, rgba(21,22,25,0.15) 0%, rgba(21,22,25,0.55) 100%); box-shadow: 0 0 0 1px rgba(0,0,0,0.35); }
+#stick .base::before, #stick .base::after { content: ''; position: absolute; left: 50%; top: 50%; background: rgba(240,235,221,0.28); }
+#stick .base::before { width: 2px; height: 70%; transform: translate(-50%, -50%); }
+#stick .base::after { width: 70%; height: 2px; transform: translate(-50%, -50%); }
+#stick .knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: rgba(240,235,221,0.9); box-shadow: 0 2px 8px rgba(0,0,0,0.6); }
+#stick.is-active .knob { background: var(--amber); }
+/* the prompt is a button on touch: one tap uses what the reticle is on */
+.is-touch #hud-prompt { pointer-events: auto; cursor: pointer; }
+.is-touch #hud-prompt:active { background: rgba(233,185,110,0.25); }
 .is-touch #hud-hint { left: auto; right: var(--sa-r); bottom: calc(var(--sa-b) + 76px); max-width: min(420px, 50vw); font-size: 0.85em; padding: 10px 14px; }
 .is-touch #hud-held { bottom: calc(var(--sa-b) + 150px); }
 #dpad button { width: 56px; height: 56px; border-radius: var(--radius); background: rgba(21,22,25,0.82); border: 1px solid var(--line); display: grid; place-items: center; padding: 0; touch-action: none; }
@@ -271,6 +285,13 @@ img.tag { width: 1.4em; height: 1.4em; margin-right: 8px; border-radius: 3px; }
 /* settings */
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid #38363a; }
 .set-row input[type=range] { width: min(260px, 50%); accent-color: var(--amber); height: 32px; }
+/* phones held sideways: two columns of settings so most of them fit without scrolling */
+@media (max-height: 520px) and (orientation: landscape) {
+  .card.settings { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; align-content: start; }
+  .card.settings h2, .card.settings > .row { grid-column: 1 / -1; }
+  .card.settings .set-row { padding: 4px 0; }
+  .card.settings .set-row .btn.toggle { min-height: 40px; padding-top: 4px; padding-bottom: 4px; }
+}
 .set-row input[type=range]:focus-visible, .set-row input.is-focus { outline: 2px solid var(--amber); outline-offset: 4px; }
 .btn.toggle { min-width: 140px; }
 
@@ -345,6 +366,7 @@ img.tag { width: 1.4em; height: 1.4em; margin-right: 8px; border-radius: 3px; }
     <div id="bike-card" role="status" aria-live="polite"></div>
     <button class="btn" id="btn-tools">道具</button>
   </div>
+  <div id="stick" aria-hidden="true"><div class="base"></div><div class="knob"></div></div>
   <div id="dpad" aria-label="移動">
     <button data-move="fwd" aria-label="前進" data-icon="arrow_up"></button>
     <button data-move="left" aria-label="左を向く" data-icon="arrow_left"></button>

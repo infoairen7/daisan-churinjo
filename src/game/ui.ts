@@ -62,6 +62,8 @@ export class GameUI {
   private armed: { el: HTMLElement; t: number; x: number; y: number } | null = null;
   onToolsButton: Handler = () => {};
   onPauseButton: Handler = () => {};
+  /** v3: touch — tapping the prompt uses what the reticle is on (no need to double-tap a small 3D object) */
+  onPromptTap: Handler = () => {};
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -70,6 +72,7 @@ export class GameUI {
     this.fadeEl = root.querySelector('#fade')!;
     this.hud.querySelector<HTMLElement>('#btn-tools')!.addEventListener('click', (e) => { e.stopPropagation(); this.onToolsButton(); });
     this.hud.querySelector<HTMLElement>('#btn-pause')!.addEventListener('click', (e) => { e.stopPropagation(); this.onPauseButton(); });
+    this.hud.querySelector<HTMLElement>('#hud-prompt')!.addEventListener('click', (e) => { if (!this.touch) return; e.stopPropagation(); this.onPromptTap(); });
     // icons for static markup
     root.querySelectorAll<HTMLElement>('[data-icon]').forEach((el) => { el.innerHTML = icon(el.dataset.icon!) + el.innerHTML; });
     // global delegated activation for overlay buttons (mouse = click, touch = double tap on [data-dbl])
@@ -205,7 +208,7 @@ export class GameUI {
     if (!label) { el.hidden = true; return; }
     el.hidden = false;
     el.innerHTML = this.touch
-      ? `<strong>${esc(label)}</strong><span>${esc(L(`ダブルタップで${action}`, `Double-tap: ${action}`))}</span>`
+      ? `<strong>${esc(label)}</strong><span>${esc(L(`ここをタップで${action}`, `Tap here: ${action}`))}</span>`
       : `<kbd>SPACE</kbd><span>${esc(L(`${label}を${action}`, `${action} ${label}`))}</span>`;
   }
   setHint(text: string, sub = '') {
@@ -214,7 +217,7 @@ export class GameUI {
     el.hidden = !text;
   }
   controlsHint(): string {
-    return this.touch ? L('十字キー：上下で前後　左右で向きを変える', 'D-pad: up/down to move, left/right to turn') : L('W 前進　S 後退　A／D 旋回　Shift 早歩き', 'W forward · S back · A/D turn · Shift walk faster');
+    return this.touch ? (document.documentElement.classList.contains('ctl-pad') ? L('十字キー：上下で前後　左右で向きを変える', 'D-pad: up/down to move, left/right to turn') : L('左下を親指で：上下で前後　左右で向きを変える', 'Thumb on the lower left: up/down to walk, left/right to turn')) : L('W 前進　S 後退　A／D 旋回　Shift 早歩き', 'W forward · S back · A/D turn · Shift walk faster');
   }
   setWarning(on: boolean) { this.root.classList.toggle('is-warning', on); this.hud.querySelector<HTMLElement>('#hud-warn')!.hidden = !on; }
   setHeld(item: string | null) {
@@ -290,7 +293,7 @@ export class GameUI {
         <img class="title-lockup" src="${UI.title_lockup}" alt="${esc(GAME_TITLE())}">
         ${isEn() ? '<p class="title-en">BICYCLE PARKING No.3</p>' : ''}
         <p class="title-sub">${L('深夜23時。10階から自転車を降ろすだけのはずだった。', '11 p.m. All I had to do was bring my bike down from the tenth floor.')}</p>
-        <p class="demo-tag">${opts.demo ? L('v2 デモ版　10階建て・管理人との遭遇', 'v2 DEMO  ·  ten floors, caretaker encounters') : L('Ver.2　10階建てになりました', 'Ver.2  ·  now ten floors')}</p>
+        <p class="demo-tag">${opts.demo ? L('v2 デモ版　10階建て・管理人との遭遇', 'v2 DEMO  ·  ten floors, caretaker encounters') : L('Ver.2.1　動きと画質を改善しました', 'Ver.2.1  ·  smoother and sharper')}</p>
         <div class="menu">
           <button class="btn primary" data-act="new">${S.newGame}</button>
           ${opts.demo ? `<button class="btn" data-act="demo">${L('デモ：場面を選ぶ', 'Demo: choose a scene')}</button>` : ''}
@@ -545,21 +548,24 @@ export class GameUI {
     const el = this.open('settings', `
       <div class="card settings"><h2>${S.settings}</h2>
         <div class="set-row"><span>言語 / Language</span><button class="btn toggle" data-set="lang">${isEn() ? 'English' : '日本語'}</button></div>
+        ${tg('stick', L('移動操作（タッチ）', 'Touch movement'), labels().stick[0], labels().stick[1])}
+        ${sl('lookSens', L('視点の動く速さ', 'Look speed'))}
+        ${tg('headBob', L('歩くときの揺れ', 'Head bob'), labels().headBob[0], labels().headBob[1])}
+        <div class="set-row"><span>${L('描画品質', 'Graphics')}</span><button class="btn toggle" data-set="quality">${qualityLabel(s.quality)}</button></div>
         ${sl('master', L('全体音量', 'Master volume'))}${sl('music', L('BGM', 'Music'))}${sl('sfx', L('効果音', 'Sound effects'))}${sl('amb', L('環境音', 'Ambience'))}
         ${tg('jumpScare', L('驚かし演出', 'Jump scares'), labels().jumpScare[0], labels().jumpScare[1])}
         ${tg('subtitles', L('字幕（音の手掛かり）', 'Subtitles (sound cues)'), labels().subtitles[0], labels().subtitles[1])}
         ${tg('reduceFlash', L('点滅軽減', 'Reduce flashing'), labels().reduceFlash[0], labels().reduceFlash[1])}
         ${tg('largeText', L('文字サイズ', 'Text size'), labels().largeText[0], labels().largeText[1])}
-        <div class="set-row"><span>${L('描画品質', 'Graphics')}</span><button class="btn toggle" data-set="quality">${qualityLabel(s.quality)}</button></div>
         ${tg('caretakerHi', L('人物モデル', 'Character model'), labels().caretakerHi[0], labels().caretakerHi[1])}
         <div class="row"><button class="btn primary" data-close>${S.close}</button></div></div>`, { onClose, cls: 'ov-dialog' });
-    for (const id of ['master', 'music', 'sfx', 'amb'] as const) {
+    for (const id of ['master', 'music', 'sfx', 'amb', 'lookSens'] as const) {
       el.querySelector<HTMLInputElement>(`#set-${id}`)!.addEventListener('input', (e) => { (s as any)[id] = Number((e.target as HTMLInputElement).value); onChange(s); });
     }
     el.querySelectorAll<HTMLElement>('[data-set]').forEach((b) => this.bind(b, () => {
       const id = b.dataset.set as keyof Settings;
       if (id === 'lang') { onLang?.(); return; }
-      if (id === 'quality') { s.quality = s.quality === 'low' ? 'mid' : s.quality === 'mid' ? 'high' : 'low'; b.textContent = qualityLabel(s.quality); }
+      if (id === 'quality') { s.quality = s.quality === 'auto' ? 'low' : s.quality === 'low' ? 'mid' : s.quality === 'mid' ? 'high' : 'auto'; b.textContent = qualityLabel(s.quality); }
       else {
         (s as any)[id] = !s[id];
         const lb = (labels() as any)[id] as [string, string];
@@ -715,5 +721,7 @@ const labels = () => ({
   reduceFlash: [L('オン', 'On'), L('オフ', 'Off')],
   largeText: [L('大', 'Large'), L('標準', 'Normal')],
   caretakerHi: [L('高精細', 'Detailed'), L('軽量', 'Light')],
+  stick: [L('スティック', 'Stick'), L('ボタン', 'Buttons')],
+  headBob: [L('あり', 'On'), L('なし', 'Off')],
 });
-const qualityLabel = (q: string) => (({ low: L('低', 'Low'), mid: L('標準', 'Medium'), high: L('高', 'High') } as any)[q]);
+const qualityLabel = (q: string) => (({ auto: L('自動', 'Auto'), low: L('低', 'Low'), mid: L('標準', 'Medium'), high: L('高', 'High') } as any)[q]);

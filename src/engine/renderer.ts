@@ -1,5 +1,8 @@
-// Forward WebGL2 renderer: hemisphere ambient + up to 12 point lights + one spot light,
+// Forward WebGL2 renderer: hemisphere ambient + up to 8 point lights + one spot light,
 // cheap specular with a fake environment term for metals, exp² fog, ACES tone mapping.
+// v3: lights out of range are skipped before any maths (most pixels sit inside 3–4 of the 8), specular is only
+// computed for glossy pixels, world-space concrete detail (DETAIL), and a fine dither + film grain after tone
+// mapping (dark gradients on phone screens band badly without it).
 import { Camera, Geometry, Material, Node, Scene, Texture, type PointLight } from './scene';
 import { m4NormalMatrix, m4MaxScale, type M4 } from './math';
 
@@ -60,7 +63,27 @@ uniform vec3 uFogColor;
 uniform float uFogDensity;
 uniform float uExposure;
 uniform float uOpacity;
+uniform vec4 uFx; // x: grain, y: per-frame noise offset, z: dither amplitude
+#ifdef DETAIL
+uniform sampler2D uDetail;
+uniform vec4 uDetailP; // x: 1/tile metres, y: colour variation, z: damp patches, w: corner shading
+#endif
 out vec4 outColor;
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+vec3 finish(vec3 c) {
+  // triangular dither (kills banding in the dark gradients) + a little grain, mostly in the shadows
+  float n1 = hash12(gl_FragCoord.xy + uFx.y);
+  float n2 = hash12(gl_FragCoord.yx * 1.37 + uFx.y * 1.71);
+  c += (n1 + n2 - 1.0) * uFx.z;
+  float lum = dot(c, vec3(0.299, 0.587, 0.114));
+  c += (n1 - 0.5) * uFx.x * (1.0 - lum);
+  return c;
+}
 
 vec3 aces(vec3 x) {
   const float a = 2.51; const float b = 0.03; const float c = 2.43; const float d = 0.59; const float e = 0.14;
@@ -89,17 +112,42 @@ void main() {
 #ifdef RAW
   outColor = vec4(toSRGB(clamp(col * uExposure, 0.0, 1.0)), base.a * uOpacity);
 #else
-  outColor = vec4(toSRGB(aces(col * uExposure)), base.a * uOpacity);
+  outColor = vec4(finish(toSRGB(aces(col * uExposure))), base.a * uOpacity);
 #endif
   return;
 #else
   vec3 N = normalize(vNrm);
   if (!gl_FrontFacing) N = -N;
   vec3 V = normalize(uCamPos - vWPos);
+  float rough = clamp(uRough, 0.08, 1.0);
+  float ao = 1.0;
+#ifdef DETAIL
+  {
+    // world-space projection onto the dominant axis: floors use xz, walls their own plane
+    vec3 an = abs(N);
+    float up = step(0.6, N.y);
+    vec2 wuv = an.y > 0.6 ? vWPos.xz : (an.x > an.z ? vWPos.zy : vWPos.xy);
+    vec4 d1 = texture(uDetail, wuv * uDetailP.x);
+    vec4 d2 = texture(uDetail, wuv * (uDetailP.x * 0.21) + vec2(0.37, 0.11));
+    float grain = d1.r * 0.6 + d1.g * 0.4;
+    base.rgb *= mix(1.0, (0.7 + 0.6 * grain) * (0.66 + 0.68 * d2.g), uDetailP.y);
+    // walls: leak streaks hanging from the ceiling
+    float streak = (1.0 - up) * d2.b * smoothstep(0.9, 2.8, vWPos.y);
+    base.rgb *= 1.0 - streak * 0.4 * uDetailP.y;
+    // floors: damp, oily patches — darker and glossy, so the lamps glint in them
+    float wet = up * smoothstep(0.52, 0.74, d2.a) * uDetailP.z;
+    base.rgb *= 1.0 - wet * 0.45;
+    rough = mix(rough, 0.16, wet);
+    // shading where walls and pillars meet the floor and the ceiling
+    float side = 1.0 - up;
+    ao = 1.0 - side * uDetailP.w * (1.0 - smoothstep(0.0, 0.75, vWPos.y));
+    ao *= 1.0 - side * 0.55 * uDetailP.w * smoothstep(2.35, 2.95, vWPos.y);
+  }
+#endif
   vec3 diffC = base.rgb * (1.0 - uMetal);
   vec3 F0 = mix(vec3(0.04), base.rgb, uMetal);
-  float rough = clamp(uRough, 0.08, 1.0);
   float shin = clamp(2.0 / (rough * rough * rough * rough) - 2.0, 1.0, 512.0);
+  bool glossy = rough < 0.8 || uMetal > 0.3;
   float specNorm = (shin + 8.0) / 25.13;
   vec3 hemi = mix(uGround, uSky, N.y * 0.5 + 0.5);
   vec3 col = diffC * hemi;
@@ -110,14 +158,21 @@ void main() {
   for (int i = 0; i < ${MAX_POINTS}; i++) {
     if (i >= uNumPoints) break;
     vec3 Lv = uPointPos[i].xyz - vWPos;
-    float d = length(Lv);
+    float d2 = dot(Lv, Lv);
+    float rr = uPointPos[i].w * uPointPos[i].w;
+    if (d2 >= rr) continue;
+    float d = sqrt(d2);
     vec3 L = Lv / d;
-    float att = falloff(d, uPointPos[i].w);
-    float NdL = max(dot(N, L), 0.0);
-    if (att * NdL <= 0.0) continue;
-    vec3 H = normalize(L + V);
-    float sp = pow(max(dot(N, H), 0.0), shin) * specNorm;
-    col += uPointCol[i] * att * NdL * (diffC + F * sp);
+    float NdL = dot(N, L);
+    if (NdL <= 0.0) continue;
+    float q = d2 / rr;
+    float w = 1.0 - q * q;
+    vec3 lc = uPointCol[i] * (w * w / (d2 + 1.0) * NdL);
+    col += lc * diffC;
+    if (glossy) {
+      vec3 H = normalize(L + V);
+      col += lc * F * (pow(max(dot(N, H), 0.0), shin) * specNorm);
+    }
   }
   if (uSpotCol.r + uSpotCol.g + uSpotCol.b > 0.0) {
     vec3 Lv = uSpotPos.xyz - vWPos;
@@ -131,12 +186,13 @@ void main() {
     float sp = pow(max(dot(N, H), 0.0), shin) * specNorm;
     col += uSpotCol * att * NdL * (diffC + F * sp);
   }
+  col *= ao;
   col += uEmissive;
 #ifdef FOG
   float fd = length(vWPos - uCamPos);
   col = mix(col, uFogColor, 1.0 - exp(-uFogDensity * uFogDensity * fd * fd));
 #endif
-  outColor = vec4(toSRGB(aces(col * uExposure)), base.a * uOpacity);
+  outColor = vec4(finish(toSRGB(aces(col * uExposure))), base.a * uOpacity);
 #endif
 }`;
 
@@ -172,6 +228,14 @@ export class Renderer {
   private nmat = new Float32Array(9);
   private planes = new Float32Array(24);
   private lost = false;
+  /** v3: shared concrete detail texture (data, not colour) used by materials with `detail` */
+  detailTex: Texture | null = null;
+  /** v3: film grain and dither amplitudes (display units), glossy damp floor patches on/off */
+  grain = 0.03;
+  dither = 1 / 255;
+  wetOn = true;
+  private anisoLevel = 4;
+  private frameNo = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -183,6 +247,14 @@ export class Renderer {
     canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.programs.clear(); });
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.CULL_FACE);
+  }
+
+  /** Per-quality extras (resolution itself is set by maxPixelRatio / pixelBudget / dynamicScale). */
+  setQuality(q: 'low' | 'mid' | 'high') {
+    this.grain = q === 'low' ? 0.018 : 0.03;
+    this.wetOn = q !== 'low';
+    const a = q === 'low' ? 2 : q === 'mid' ? 4 : 8;
+    this.anisoLevel = a; // textures already on the GPU pick it up the next time they are bound
   }
 
   resize(cssW: number, cssH: number) {
@@ -214,7 +286,7 @@ export class Renderer {
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error('link: ' + gl.getProgramInfoLog(prog));
     const names = ['uModel', 'uViewProj', 'uNormalMat', 'uMorph', 'uColor', 'uMap', 'uMetal', 'uRough', 'uEmissive', 'uCamPos',
       'uSky', 'uGround', 'uEnvSpec', 'uNumPoints', 'uPointPos', 'uPointCol', 'uSpotPos', 'uSpotDir', 'uSpotCol', 'uFogColor',
-      'uFogDensity', 'uExposure', 'uOpacity'];
+      'uFogDensity', 'uExposure', 'uOpacity', 'uFx', 'uDetail', 'uDetailP'];
     const u: Record<string, WebGLUniformLocation | null> = {};
     for (const n of names) u[n] = gl.getUniformLocation(prog, n);
     p = { prog, u };
@@ -224,7 +296,7 @@ export class Renderer {
 
   /** Compile all shader variants up front to avoid hitches mid-game. */
   warmup() {
-    for (const k of ['FOG|', 'FOG|MAP|', 'FOG|MORPH|', 'FOG|MAP|MORPH|', 'UNLIT|FOG|', 'UNLIT|FOG|MAP|', 'UNLIT|MAP|', 'UNLIT|MAP|RAW', 'UNLIT|RAW', 'UNLIT|FOG|MAP|RAW', 'UNLIT|FOG|RAW', 'UNLIT|']) this.program(k);
+    for (const k of ['FOG|', 'FOG|MAP|', 'FOG|DETAIL|', 'FOG|MORPH|', 'FOG|MAP|MORPH|', 'UNLIT|FOG|', 'UNLIT|FOG|MAP|', 'UNLIT|MAP|', 'UNLIT|MAP|RAW', 'UNLIT|RAW', 'UNLIT|FOG|MAP|RAW', 'UNLIT|FOG|RAW', 'UNLIT|']) this.program(k);
   }
 
   private upload(g: Geometry) {
@@ -280,29 +352,40 @@ export class Renderer {
       if (t.mipmaps) {
         gl.generateMipmap(gl.TEXTURE_2D);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-        if (this.aniso) gl.texParameterf(gl.TEXTURE_2D, this.aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+        if (this.aniso) gl.texParameterf(gl.TEXTURE_2D, this.aniso.TEXTURE_MAX_ANISOTROPY_EXT, this.anisoLevel);
       } else {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       }
       t.glVersion = t.version;
+      (t as any).__aniso = this.anisoLevel;
+    } else if (t.mipmaps && this.aniso && (t as any).__aniso !== this.anisoLevel) {
+      gl.texParameterf(gl.TEXTURE_2D, this.aniso.TEXTURE_MAX_ANISOTROPY_EXT, this.anisoLevel);
+      (t as any).__aniso = this.anisoLevel;
     }
   }
 
   private extractPlanes(m: M4) {
+    // no per-frame arrays: garbage collection pauses are a common source of hitches on phones
     const p = this.planes;
-    const rows = [
-      [m[3] + m[0], m[7] + m[4], m[11] + m[8], m[15] + m[12]],
-      [m[3] - m[0], m[7] - m[4], m[11] - m[8], m[15] - m[12]],
-      [m[3] + m[1], m[7] + m[5], m[11] + m[9], m[15] + m[13]],
-      [m[3] - m[1], m[7] - m[5], m[11] - m[9], m[15] - m[13]],
-      [m[3] + m[2], m[7] + m[6], m[11] + m[10], m[15] + m[14]],
-      [m[3] - m[2], m[7] - m[6], m[11] - m[10], m[15] - m[14]],
-    ];
-    rows.forEach((r, i) => {
-      const l = Math.hypot(r[0], r[1], r[2]) || 1;
-      p[i * 4] = r[0] / l; p[i * 4 + 1] = r[1] / l; p[i * 4 + 2] = r[2] / l; p[i * 4 + 3] = r[3] / l;
-    });
+    for (let i = 0; i < 6; i++) {
+      const c = i >> 1, sg = i & 1 ? -1 : 1;
+      const a = m[3] + sg * m[c], b = m[7] + sg * m[4 + c], cc = m[11] + sg * m[8 + c], d = m[15] + sg * m[12 + c];
+      const l = Math.hypot(a, b, cc) || 1;
+      p[i * 4] = a / l; p[i * 4 + 1] = b / l; p[i * 4 + 2] = cc / l; p[i * 4 + 3] = d / l;
+    }
   }
+  /** program key per feature bits, built once (no string building per draw per frame) */
+  private keyTable: string[] = [];
+  private keyFor(bits: number): string {
+    let k = this.keyTable[bits];
+    if (k === undefined) {
+      k = (bits & 1 ? 'UNLIT|' : '') + (bits & 2 ? 'FOG|' : '') + (bits & 4 ? 'MAP|' : '') + (bits & 8 ? 'DETAIL|' : '') + (bits & 16 ? 'MORPH|' : '') + (bits & 32 ? 'RAW' : '');
+      this.keyTable[bits] = k;
+    }
+    return k;
+  }
+  private pool: DrawItem[] = [];
+  private poolN = 0;
 
   private visible(g: Geometry, world: M4): boolean {
     const c = g.center;
@@ -315,6 +398,30 @@ export class Renderer {
     return true;
   }
 
+  private cp: number[] = [0, 0, 0];
+  private collect(n: Node) {
+    if (!n.visible) return;
+    if (n.mesh) {
+      const cp = this.cp;
+      for (const prim of n.mesh.primitives) {
+        const g = prim.geometry;
+        const mat = n.materialOverride || prim.material;
+        if (!this.visible(g, n.world)) continue;
+        const w = n.world;
+        const dx = w[12] - cp[0], dy = w[13] - cp[1], dz = w[14] - cp[2];
+        const morph = g.targets.length > 0;
+        const bits = (mat.unlit ? 1 : 0) | (mat.fog ? 2 : 0) | (mat.map ? 4 : 0) | (mat.detail && !mat.unlit && this.detailTex ? 8 : 0) | (morph && !mat.unlit ? 16 : 0) | (mat.unlit && !mat.toneMapped ? 32 : 0);
+        let item = this.pool[this.poolN];
+        if (!item) { item = { node: n, geometry: g, material: mat, depth: 0, weights: null, program: '' }; this.pool.push(item); }
+        this.poolN++;
+        item.node = n; item.geometry = g; item.material = mat; item.depth = dx * dx + dy * dy + dz * dz;
+        item.weights = morph ? n.morphWeights : null; item.program = this.keyFor(bits);
+        (mat.transparent || mat.additive ? this.transparent : this.opaque).push(item);
+      }
+    }
+    for (const c of n.children) this.collect(c);
+  }
+
   render(scene: Scene, camera: Camera) {
     if (this.lost) return;
     const gl = this.gl;
@@ -325,25 +432,9 @@ export class Renderer {
 
     const opaque = this.opaque, transparent = this.transparent;
     opaque.length = 0; transparent.length = 0;
-    const cp = camera.position;
-    const collect = (n: Node) => {
-      if (!n.visible) return;
-      if (n.mesh) {
-        for (const prim of n.mesh.primitives) {
-          const g = prim.geometry;
-          const mat = n.materialOverride || prim.material;
-          if (!this.visible(g, n.world)) continue;
-          const w = n.world;
-          const dx = w[12] - cp[0], dy = w[13] - cp[1], dz = w[14] - cp[2];
-          const morph = g.targets.length > 0;
-          const key = (mat.unlit ? 'UNLIT|' : '') + (mat.fog ? 'FOG|' : '') + (mat.map ? 'MAP|' : '') + (morph && !mat.unlit ? 'MORPH|' : '') + (mat.unlit && !mat.toneMapped ? 'RAW' : '');
-          const item: DrawItem = { node: n, geometry: g, material: mat, depth: dx * dx + dy * dy + dz * dz, weights: morph ? n.morphWeights : null, program: key };
-          (mat.transparent || mat.additive ? transparent : opaque).push(item);
-        }
-      }
-      for (const c of n.children) collect(c);
-    };
-    collect(scene.root);
+    this.poolN = 0;
+    this.cp = camera.position;
+    this.collect(scene.root);
     opaque.sort((a, b) => (a.material.renderOrder - b.material.renderOrder) || (a.program < b.program ? -1 : a.program > b.program ? 1 : a.depth - b.depth));
     transparent.sort((a, b) => (a.material.renderOrder - b.material.renderOrder) || (b.depth - a.depth));
 
@@ -356,6 +447,7 @@ export class Renderer {
     const pts = this.pts; pts.length = 0;
     for (const p of scene.points) if (p.enabled && p.intensity > 0.01) pts.push(p);
     // keep the lights that matter most for this view when over budget
+    const cp = this.cp;
     if (pts.length > MAX_POINTS) pts.sort((a, b) => dist2(a.position, cp) / (a.intensity * a.range) - dist2(b.position, cp) / (b.intensity * b.range));
     const np = Math.min(pts.length, MAX_POINTS);
     const pp = this.pp, pc = this.pc;
@@ -368,7 +460,7 @@ export class Renderer {
     const s = scene.spot;
     const spotOn = s.enabled && s.intensity > 0;
 
-    this.drawCalls = 0; this.triangles = 0;
+    this.drawCalls = 0; this.triangles = 0; this.frameNo++;
     let current: Program | null = null;
     let lastMat: Material | null = null;
     const setFrame = (p: Program) => {
@@ -388,6 +480,8 @@ export class Renderer {
       gl.uniform1f(p.u.uFogDensity, scene.fogDensity);
       gl.uniform1f(p.u.uExposure, scene.exposure);
       gl.uniform1i(p.u.uMap, 0);
+      gl.uniform4f(p.u.uFx, this.grain, this.frameNo % 997 * 7.31, this.dither, 0);
+      if (p.u.uDetail) gl.uniform1i(p.u.uDetail, 1);
     };
     const draw = (it: DrawItem) => {
       const p = this.program(it.program);
@@ -403,6 +497,11 @@ export class Renderer {
         gl.uniform3f(p.u.uEmissive, m.emissive[0] * m.emissiveIntensity, m.emissive[1] * m.emissiveIntensity, m.emissive[2] * m.emissiveIntensity);
         gl.uniform1f(p.u.uOpacity, 1);
         if (m.map) { gl.activeTexture(gl.TEXTURE0); this.bindTexture(m.map); }
+        if (m.detail && p.u.uDetailP && this.detailTex) {
+          const d = m.detail;
+          gl.uniform4f(p.u.uDetailP, 1 / d.tile, d.strength, this.wetOn ? d.wet : 0, d.ao);
+          gl.activeTexture(gl.TEXTURE1); this.bindTexture(this.detailTex); gl.activeTexture(gl.TEXTURE0);
+        }
         if (m.doubleSided) gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE);
         if (m.additive) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); }
         else if (m.transparent) { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }

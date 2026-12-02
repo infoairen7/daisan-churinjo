@@ -2,10 +2,10 @@
 let pw;
 try { pw = (await import('playwright')).default; } catch { pw = (await import('/opt/node22/lib/node_modules/playwright/index.js')).default; }
 import { mkdirSync } from 'node:fs';
-export async function open(url, { width = 960, height = 540, touch = false, outDir, locale = 'ja-JP', notice = false }) {
+export async function open(url, { width = 960, height = 540, touch = false, outDir, locale = 'ja-JP', notice = false, dpr = 1 }) {
   mkdirSync(outDir, { recursive: true });
   const browser = await pw.chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
-  const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1, locale });
+  const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, deviceScaleFactor: dpr, locale });
   // the one-time content notice before the first night would stop every scripted run; mark it as seen unless asked
   if (!notice) await ctx.addInitScript(() => { try { const k = 'parking3.settings.v1'; const s = JSON.parse(localStorage.getItem(k) || '{}'); if (!s.warned) { s.warned = true; localStorage.setItem(k, JSON.stringify(s)); } } catch { /* ignore */ } });
   const page = await ctx.newPage();
