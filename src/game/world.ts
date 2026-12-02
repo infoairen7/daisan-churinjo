@@ -195,19 +195,71 @@ export class World {
   /** A bicycle's contact shadow in its own frame (length along local X): one long blob + two tyre spots. */
   bikeShadow(): Node {
     const n = new Node('bike_shadow');
-    n.add(meshNode('shadow', this.flatQuads([[0, 0, 1.95, 0.62]], 0.008), this.shadowMats.bike));
-    n.add(meshNode('shadow', this.flatQuads([[0.52, 0, 0.42, 0.16], [-0.53, 0, 0.42, 0.16]], 0.01), this.shadowMats.wheel));
+    n.add(meshNode('shadow', this.flatQuads([[0, 0, 1.95, 0.62]], 0.014), this.shadowMats.bike));
+    n.add(meshNode('shadow', this.flatQuads([[0.52, 0, 0.42, 0.16], [-0.53, 0, 0.42, 0.16]], 0.017), this.shadowMats.wheel));
     return n;
   }
   /** A soft round shadow for a standing object (the caretaker, the payment machine). */
-  contactShadow(sx: number, sz: number): Node { return meshNode('shadow', this.flatQuads([[0, 0, sx, sz]], 0.009), this.shadowMats.thing); }
+  contactShadow(sx: number, sz: number): Node { return meshNode('shadow', this.flatQuads([[0, 0, sx, sz]], 0.012), this.shadowMats.thing); }
 
   // ------------------------------------------------------------------ construction
+  /** v3: remove floor-level geometry inside an XZ rectangle (triangles are clipped, not just dropped).
+   *  The garage floor, its dark mats and the rail ran on under the elevator car at the car floor's own height,
+   *  so the two surfaces fought in the depth buffer and showed as flickering stripes inside the car. */
+  private static clipFloorOut(g: Geometry, x0: number, x1: number, z0: number, z1: number, yMax: number): Geometry {
+    const P = g.positions, N = g.normals, U = g.uvs;
+    const outP: number[] = [], outN: number[] = [], outU: number[] = [], outI: number[] = [];
+    type V = number[]; // x y z nx ny nz u v
+    const vert = (i: number): V => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2], N[i * 3], N[i * 3 + 1], N[i * 3 + 2], U ? U[i * 2] : 0, U ? U[i * 2 + 1] : 0];
+    const emit = (poly: V[]) => {
+      if (poly.length < 3) return;
+      const b = outP.length / 3;
+      for (const v of poly) { outP.push(v[0], v[1], v[2]); outN.push(v[3], v[4], v[5]); outU.push(v[6], v[7]); }
+      for (let k = 1; k < poly.length - 1; k++) outI.push(b, b + k, b + k + 1);
+    };
+    // keep the part of a polygon where f(v) >= 0 (Sutherland–Hodgman against one vertical plane)
+    const clip = (poly: V[], f: (v: V) => number): V[] => {
+      const res: V[] = [];
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i], c = poly[(i + 1) % poly.length], fa = f(a), fc = f(c);
+        if (fa >= 0) res.push(a);
+        if ((fa >= 0) !== (fc >= 0)) { const t = fa / (fa - fc); res.push(a.map((x, k) => x + (c[k] - x) * t)); }
+      }
+      return res;
+    };
+    // the outside of the rectangle as four convex pieces
+    const regions: ((v: V) => number)[][] = [
+      [(v) => z0 - v[2]],
+      [(v) => v[2] - z1],
+      [(v) => v[2] - z0, (v) => z1 - v[2], (v) => x0 - v[0]],
+      [(v) => v[2] - z0, (v) => z1 - v[2], (v) => v[0] - x1],
+    ];
+    const I = g.indices;
+    for (let t = 0; t < I.length; t += 3) {
+      const tri = [vert(I[t]), vert(I[t + 1]), vert(I[t + 2])];
+      const low = tri.every((v) => v[1] <= yMax);
+      const minX = Math.min(tri[0][0], tri[1][0], tri[2][0]), maxX = Math.max(tri[0][0], tri[1][0], tri[2][0]);
+      const minZ = Math.min(tri[0][2], tri[1][2], tri[2][2]), maxZ = Math.max(tri[0][2], tri[1][2], tri[2][2]);
+      if (!low || maxX <= x0 || minX >= x1 || maxZ <= z0 || minZ >= z1) { emit(tri); continue; }
+      for (const planes of regions) {
+        let poly: V[] = tri;
+        for (const f of planes) { poly = clip(poly, f); if (poly.length < 3) break; }
+        emit(poly);
+      }
+    }
+    return new Geometry(new Float32Array(outP), new Float32Array(outN), U ? new Float32Array(outU) : null, new Uint32Array(outI));
+  }
+
   private buildShell() {
     this.shell = this.t.floor_shell.instantiate();
     this.scene.root.add(this.shell.root);
     const shellNode = this.shell.node('floor_shell')!;
     this.shellMesh = shellNode.mesh!;
+    // no garage floor, mats or rail under the elevator car (its own floor is at the same height)
+    this.shellMesh.primitives = this.shellMesh.primitives.map((p) =>
+      ['concrete', 'concrete_dark', 'steel'].includes(p.material.name)
+        ? { geometry: World.clipFloorOut(p.geometry, -1.68, 1.68, EV_Z - 1.5, EV_Z + 1.75, 0.03), material: p.material }
+        : p);
     // 1F variant: cut a doorway in the north wall (concrete + plum band), rebuild wall pieces around it.
     const prims = this.shellMesh.primitives.map((p) => {
       const name = p.material.name;
@@ -294,7 +346,7 @@ export class World {
     const face = meshNode('face', planeGeometry(1.2, 0.926), this.noticeMat); face.position = [0, 1.4, -0.015]; face.quaternion = quatAxisAngle([0, 1, 0], Math.PI);
     const legL = meshNode('leg', boxGeometry(0.05, 0.9, 0.05), steel); legL.position = [-0.55, 0.45, 0.02];
     const legR = meshNode('leg', boxGeometry(0.05, 0.9, 0.05), steel); legR.position = [0.55, 0.45, 0.02];
-    board.add(frame, face, legL, legR, meshNode('shadow', this.flatQuads([[0, 0.02, 1.5, 0.4]], 0.006), this.shadowMats.rack));
+    board.add(frame, face, legL, legR, meshNode('shadow', this.flatQuads([[0, 0.02, 1.5, 0.4]], 0.011), this.shadowMats.rack));
     this.notice = board;
     this.scene.root.add(board);
     // floor signs (pack signage PNGs) on the south wall either side of the EV and on the north wall
@@ -443,10 +495,10 @@ export class World {
     // contact shadows: under every rack, and around the foot of each pillar
     const rackQ: [number, number, number, number][] = [];
     for (const row of ['A', 'B'] as const) for (let s = 1; s <= 6; s++) rackQ.push([SLOT_X[row], slotZ(s), 2.15, 0.66]);
-    this.racks.add(meshNode('rack_shadows', this.flatQuads(rackQ, 0.006), this.shadowMats.rack));
+    this.racks.add(meshNode('rack_shadows', this.flatQuads(rackQ, 0.011), this.shadowMats.rack));
     const pillarQ: [number, number, number, number][] = [];
     for (const x of [-3.05, 3.05]) for (const z of [-4.4, 0, 4.0]) pillarQ.push([x, z, 1.15, 1.15]);
-    this.racks.add(meshNode('pillar_shadows', this.flatQuads(pillarQ, 0.005), this.shadowMats.pillar));
+    this.racks.add(meshNode('pillar_shadows', this.flatQuads(pillarQ, 0.01), this.shadowMats.pillar));
     this.scene.root.add(this.racks);
   }
 
@@ -618,8 +670,8 @@ export class World {
     }
     // contact shadows under the parked bikes (one long soft blob + a darker spot under each tyre)
     if (bikes.length) {
-      const body = this.flatQuads(bikes.map((b) => [SLOT_X[b.row], slotZ(b.slot), 1.95, 0.62]), 0.008);
-      const tyres = this.flatQuads(bikes.flatMap((b) => [[SLOT_X[b.row] + 0.52, slotZ(b.slot), 0.42, 0.16], [SLOT_X[b.row] - 0.53, slotZ(b.slot), 0.42, 0.16]] as [number, number, number, number][]), 0.01);
+      const body = this.flatQuads(bikes.map((b) => [SLOT_X[b.row], slotZ(b.slot), 1.95, 0.62]), 0.014);
+      const tyres = this.flatQuads(bikes.flatMap((b) => [[SLOT_X[b.row] + 0.52, slotZ(b.slot), 0.42, 0.16], [SLOT_X[b.row] - 0.53, slotZ(b.slot), 0.42, 0.16]] as [number, number, number, number][]), 0.017);
       this.floorGeoms.push(body, tyres);
       this.floorContent.add(meshNode('bike_shadows', body, this.shadowMats.bike), meshNode('tyre_shadows', tyres, this.shadowMats.wheel));
     }

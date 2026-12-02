@@ -2,7 +2,7 @@
 // JS time per frame, and "raster ms": render() + gl.finish() timed in the page. Under SwiftShader the GPU work
 // runs on the CPU, so raster ms is a proxy for fragment/vertex cost — compare before/after, not absolute.
 // Also saves a canvas grab of each view.
-// node tools/perf_probe.mjs <outDir> [w] [h] [dpr] [quality]
+// node tools/perf_probe.mjs <outDir> [w] [h] [dpr] [quality] [ev]   (ev = views of the elevator car floor)
 import { open } from './pw.mjs';
 import { writeFileSync } from 'node:fs';
 const [out, w = '915', hh = '412', dpr = '2.625', quality = 'mid'] = process.argv.slice(2);
@@ -13,7 +13,13 @@ await ev((q) => { const g = window.__p3.game; window.__p3.seed(310517); window._
 await ev(() => document.querySelector('[data-act=new]').__act());
 await h.waitFor((s) => s.mode === 'world' && s.phase === 'INTRO', 60000, 'intro');
 await ev(() => window.__p3.game.loadCaretaker());
-const views = [
+const viewSet = process.argv[7] || 'floors';
+const views = viewSet === 'ev' ? [
+  ['ev_inside_down', 10, [-0.3, 1.65, 6.2], 0.1, -0.75],
+  ['ev_inside_door', 10, [0.2, 1.65, 6.4], 0.0, -0.35],
+  ['ev_from_lobby', 10, [0.3, 1.65, 1.2], Math.PI, -0.3],
+  ['ev_grazing', 10, [1.2, 1.0, 6.6], 0.6, -0.25],
+] : [
   ['10F_aisle', 10, [0.2, 1.65, 2.5], 0, 0],
   ['10F_rows', 10, [-2.6, 1.65, 0.5], Math.PI / 2 + 0.5, -0.15],
   ['7F_aisle', 7, [0.0, 1.65, 1.0], 0.05, -0.05],
