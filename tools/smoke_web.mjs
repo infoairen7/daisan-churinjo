@@ -21,7 +21,8 @@ for (const lang of ['ja', 'en']) {
     await h.sleep(4000);
     await h.shot(`web_${lang}_play`);
   } catch (e) { ok = false; log('FAIL', e.message.slice(0, 200)); await h.shot(`web_${lang}_zz`); }
-  const errs = h.logs.filter((l) => !l.includes('ERR_TUNNEL'));
+  // 'GL Driver Message … GPU stall due to ReadPixels' is SwiftShader noting the screenshot readback, not the game
+  const errs = h.logs.filter((l) => !l.includes('ERR_TUNNEL') && !l.includes('GL Driver Message'));
   log(lang + ' console', errs); if (errs.length) ok = false;
   await h.browser.close();
 }
