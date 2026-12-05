@@ -76,13 +76,18 @@ kbd { font-family: var(--font); font-size: 0.85em; font-weight: 700; border: 1px
 #stick { position: absolute; left: calc(var(--sa-l) + 70px); bottom: calc(var(--sa-b) + 70px); width: 108px; height: 108px; transform: translate(-50%, 50%); display: none; z-index: 3; pointer-events: none; opacity: 0.42; transition: opacity 160ms; }
 #stick.is-active { transform: translate(-50%, -50%); opacity: 0.95; transition: none; }
 .is-touch:not(.ctl-pad) #stick { display: block; }
-#app.mode-title #stick, #app.is-cutscene #stick { display: none; }
+#app.mode-title #stick, #app.is-cutscene:not(.is-bedroom) #stick { display: none; }
 #stick .base { position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(240,235,221,0.5); background: radial-gradient(circle, rgba(21,22,25,0.15) 0%, rgba(21,22,25,0.55) 100%); box-shadow: 0 0 0 1px rgba(0,0,0,0.35); }
 #stick .base::before, #stick .base::after { content: ''; position: absolute; left: 50%; top: 50%; background: rgba(240,235,221,0.28); }
 #stick .base::before { width: 2px; height: 70%; transform: translate(-50%, -50%); }
 #stick .base::after { width: 70%; height: 2px; transform: translate(-50%, -50%); }
 #stick .knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: rgba(240,235,221,0.9); box-shadow: 0 2px 8px rgba(0,0,0,0.6); }
 #stick.is-active .knob { background: var(--amber); }
+/* PC: "click to look with the mouse" (hidden while the mouse is captured, in menus and on touch) */
+#lock-hint { position: absolute; left: 50%; top: calc(var(--sa-t) + 64px); transform: translateX(-50%); z-index: 3; pointer-events: none; padding: 6px 14px; border: 1px solid rgba(233,185,110,0.55); background: rgba(21,22,25,0.72); color: var(--text); font-size: 0.85em; letter-spacing: 0.04em; white-space: nowrap; }
+#lock-hint[hidden] { display: none; }
+html.is-locked .k-space, html:not(.is-locked) .k-click { display: none; }
+#app.is-cutscene #lock-hint, #app.mode-title #lock-hint { display: none; }
 /* the prompt is a button on touch: one tap uses what the reticle is on */
 .is-touch #hud-prompt { pointer-events: auto; cursor: pointer; }
 .is-touch #hud-prompt:active { background: rgba(233,185,110,0.25); }
@@ -367,6 +372,7 @@ img.tag { width: 1.4em; height: 1.4em; margin-right: 8px; border-radius: 3px; }
     <button class="btn" id="btn-tools">道具</button>
   </div>
   <div id="stick" aria-hidden="true"><div class="base"></div><div class="knob"></div></div>
+  <div id="lock-hint" hidden></div>
   <div id="dpad" aria-label="移動">
     <button data-move="fwd" aria-label="前進" data-icon="arrow_up"></button>
     <button data-move="left" aria-label="左を向く" data-icon="arrow_left"></button>

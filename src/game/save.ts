@@ -55,6 +55,8 @@ export interface Settings {
   headBob: boolean;
   /** v3: touch movement with an analog stick (false = the four buttons) */
   stick: boolean;
+  /** v2.2: PC — click captures the mouse to look, A/D step sideways (false = classic: A/D turn, drag to look) */
+  pcMouse: boolean;
   /** settings revision (v3 resets the graphics choice to 'auto' once) */
   rev?: number;
   /** null = follow the browser language */
@@ -71,7 +73,7 @@ const KEY_RECORDS = 'parking3.records.v1';
 
 export const DEFAULT_SETTINGS: Settings = {
   master: 0.7, sfx: 1, amb: 1, music: 0.8, jumpScare: true, reduceFlash: true, subtitles: true, largeText: false, quality: 'auto', caretakerHi: false, lang: null, warned: false,
-  lookSens: 0.5, headBob: true, stick: true, rev: 3,
+  lookSens: 0.5, headBob: true, stick: true, pcMouse: true, rev: 3,
 };
 
 let storageOk: boolean | null = null;

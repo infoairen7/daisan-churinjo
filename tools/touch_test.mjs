@@ -73,6 +73,19 @@ if (pr) {
   check(card, 'tapping the prompt inspected the bike');
   await h.shot('prompt_tapped');
 }
+// 5) bedroom ending: the stick is shown and pushing it right turns the view
+await ev(() => { window.__p3.game.ui.closeAll(); window.__p3.game.enterBedroom(); });
+await h.page.waitForFunction(() => window.__p3.game.mode === 'bedroom', null, { timeout: 60000 });
+await h.sleep(3800);
+const stickBed = await ev(() => getComputedStyle(document.getElementById('stick')).display);
+check(stickBed === 'block', `stick shown in the bedroom (${stickBed})`);
+const b0 = await ev(() => window.__p3.game.bedroom.t);
+await touch('touchStart', [[110, 320, 5]]);
+for (let i = 1; i <= 6; i++) { await touch('touchMove', [[110 + i * 9, 320, 5]]); await h.sleep(40); }
+await h.sleep(1200);
+await touch('touchEnd', []);
+const b1 = await ev(() => window.__p3.game.bedroom.t);
+check(b1 > b0 + 0.2, `bedroom: stick right turns the view (${b0.toFixed(2)} → ${b1.toFixed(2)})`);
 console.log('console', h.logs.filter((l) => !l.includes('ERR_TUNNEL') && !l.includes('GL Driver')).slice(0, 10));
 console.log(fails.length ? `RESULT FAIL (${fails.length})` : 'RESULT PASS');
 await h.browser.close();

@@ -66,6 +66,9 @@ const ACCEL = 14; // m/s² — reaches walking speed in ~0.16 s
 const DECEL = 22;
 const LOOK_YAW = 0.0042; // rad per CSS px of drag
 const LOOK_PITCH = 0.0034;
+const MOUSE_YAW = 0.0023; // rad per mouse count while the mouse is captured (about 0.13°)
+const MOUSE_PITCH = 0.0021;
+const SIDE = 0.85; // sideways steps are a little slower than walking forward
 export const PLAYER_INSIDE: V3 = [-0.35, EYE, EV_Z - 0.1];
 
 export class Game {
@@ -101,7 +104,11 @@ export class Game {
   /** v3: look drag not yet applied (CSS px); spread over the next frames so the view turns smoothly */
   lookPend: [number, number] = [0, 0];
   vel = 0;
+  /** v2.2: sideways speed (A/D with the mouse scheme), + = right */
+  svel = 0;
   turnVel = 0;
+  /** we released the captured mouse ourselves (a menu opened) — not the player pressing Esc */
+  private unlockOnPurpose = false;
   lookPitch = 0;
   viewW = 1;
   viewH = 1;
@@ -174,7 +181,15 @@ export class Game {
     this.ui.onToolsButton = () => { if (this.mode === 'world' && !this.ui.isOpen()) this.openTools(); };
     this.ui.onPauseButton = () => { if ((this.mode === 'world' || this.mode === 'bedroom') && !this.ui.isOpen()) this.openPause(); };
     this.ui.onPromptTap = () => { if (this.mode === 'world' && !this.ui.isOpen()) this.onKey({ type: 'interact' }, new KeyboardEvent('keydown')); };
-    this.input.stickEnabled = () => this.mode === 'world' && !this.ui.isOpen();
+    this.input.stickEnabled = () => (this.mode === 'world' || this.mode === 'bedroom') && !this.ui.isOpen();
+    this.input.canLock = () => this.mode === 'world' && !this.ui.isOpen() && !this.paused;
+    this.input.onLockChange = (on) => {
+      if (on) { this.lookPend[0] = 0; this.lookPend[1] = 0; this.updateLockHint(); return; }
+      if (this.unlockOnPurpose) { this.unlockOnPurpose = false; this.updateLockHint(); return; }
+      // the player pressed Esc to get the mouse back: that is a pause, as in other PC games
+      if (this.mode === 'world' && !this.ui.isOpen()) { this.openPause(); this.relock = true; }
+      this.updateLockHint();
+    };
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.mode === 'world' && !this.ui.isOpen()) this.openPause();
     });
@@ -285,6 +300,11 @@ export class Game {
     this.refreshColliders();
     const cut = this.mode === 'cutscene' || this.mode === 'bedroom';
     if (cut !== this.cutFlag) { this.cutFlag = cut; this.ui.root.classList.toggle('is-cutscene', cut); }
+    this.ui.root.classList.toggle('is-bedroom', this.mode === 'bedroom');
+    if (this.input.locked && (this.mode !== 'world' || this.ui.isOpen() || this.paused)) { this.unlockOnPurpose = true; this.relock = true; this.input.unlock(); }
+    // back to walking after a menu, a cutscene or the pause: take the mouse again without another click
+    else if (this.relock && !this.input.locked && this.input.canLock()) { this.relock = false; this.input.requestLock(true); }
+    this.updateLockHint();
     if (!this.paused) {
       this.time += dt;
       for (const w of this.waits.slice()) { w.t -= dt; if (w.t <= 0) { this.waits.splice(this.waits.indexOf(w), 1); w.r(); } }
@@ -313,7 +333,9 @@ export class Game {
     // camera
     const auto = this.mode === 'world' && this.current ? this.autoPitch(this.current) : 0;
     const targetPitch = Math.abs(this.lookPitch) > 0.02 ? this.lookPitch : auto;
-    this.pitch = lerp(this.pitch, targetPitch, Math.min(1, dt * (Math.abs(this.lookPitch) > 0.02 ? 20 : 5)));
+    // a captured mouse sets the pitch directly (easing it would feel like the view drags behind the hand)
+    if (this.input.locked && this.mode === 'world') this.pitch = this.lookPitch;
+    else this.pitch = lerp(this.pitch, targetPitch, Math.min(1, dt * (Math.abs(this.lookPitch) > 0.02 ? 20 : 5)));
     let q = quatYawPitch(this.yaw, this.pitch);
     let p: V3 = [this.pos[0], this.pos[1] + (this.settings.headBob ? Math.sin(this.bob) * 0.012 : 0), this.pos[2]];
     if (this.camOverride) {
@@ -353,26 +375,39 @@ export class Game {
   // ================================================================= movement & collision
   private movePlayer(dt: number) {
     const h = this.input.held;
-    // turning: snappy exponential ramp (no strafing; A/D always turn)
+    const held = this.world.bikeMode === 'held';
+    // A/D step sideways (mouse scheme) — except while pushing the bike, which cannot go sideways: then they turn
+    let side = (h.sideR ? 1 : 0) - (h.sideL ? 1 : 0);
+    const sideTurn = held ? -side : 0;
+    if (held) side = 0;
+    // turning: snappy exponential ramp
     const ax = this.input.axis;
-    const keyTurn = (h.left ? 1 : 0) - (h.right ? 1 : 0);
+    const keyTurn = ((h.left ? 1 : 0) - (h.right ? 1 : 0)) || sideTurn;
     const turnTarget = (keyTurn !== 0 ? keyTurn : ax.turn) * TURN;
     this.turnVel += (turnTarget - this.turnVel) * (1 - Math.exp(-dt * 18));
     if (Math.abs(this.turnVel) < 1e-3 && turnTarget === 0) this.turnVel = 0;
     this.yaw += this.turnVel * dt;
     const keyMove = (h.fwd ? 1 : 0) - (h.back ? 1 : 0);
     const dirMove = keyMove !== 0 ? keyMove : ax.move;
-    const held = this.world.bikeMode === 'held';
     const top = (held ? PUSH : WALK) * (h.run ? RUN_MUL : 1) * (dirMove < 0 ? 0.75 : 1);
-    const target = dirMove * top;
-    const rate = Math.abs(target) > Math.abs(this.vel) && Math.sign(target) === Math.sign(this.vel || target) ? ACCEL : DECEL;
-    if (this.vel < target) this.vel = Math.min(target, this.vel + rate * dt);
-    else if (this.vel > target) this.vel = Math.max(target, this.vel - rate * dt);
-    if (Math.abs(dirMove) > 0.2 && Math.abs(this.lookPitch) > 0) this.lookPitch *= Math.exp(-dt * 1.6 * Math.abs(dirMove)); // walking re-centres a manual look
+    // diagonal (forward + sideways) is no faster than straight
+    const diag = dirMove !== 0 && side !== 0 ? Math.SQRT1_2 : 1;
+    // ramp the (forward, sideways) velocity as one vector, so a diagonal start is not quicker than a straight one
+    const tv = dirMove * top * diag, ts = side * WALK * SIDE * (h.run ? RUN_MUL : 1) * diag;
+    const dv = tv - this.vel, ds = ts - this.svel, gap = Math.hypot(dv, ds);
+    if (gap > 0) {
+      const speeding = Math.hypot(tv, ts) > Math.hypot(this.vel, this.svel) && tv * this.vel + ts * this.svel >= 0;
+      const step = Math.min(gap, (speeding ? ACCEL : DECEL) * dt);
+      this.vel += (dv / gap) * step; this.svel += (ds / gap) * step;
+    }
+    // walking re-centres a manual look — but not when the mouse is doing the looking
+    if (!this.input.locked && Math.abs(dirMove) > 0.2 && Math.abs(this.lookPitch) > 0) this.lookPitch *= Math.exp(-dt * 1.6 * Math.abs(dirMove));
     let moved = 0;
-    if (Math.abs(this.vel) > 1e-4) {
+    const speed = Math.hypot(this.vel, this.svel);
+    if (speed > 1e-4) {
       const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
-      const dx = fx * this.vel * dt, dz = fz * this.vel * dt;
+      const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
+      const dx = (fx * this.vel + rx * this.svel) * dt, dz = (fz * this.vel + rz * this.svel) * dt;
       const before: V3 = [this.pos[0], this.pos[1], this.pos[2]];
       // sub-step so slow frames can never tunnel through thin colliders
       const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.06));
@@ -380,10 +415,10 @@ export class Game {
         const px = this.pos[0], pz = this.pos[2];
         this.pos[0] += dx / steps; this.resolve(0);
         this.pos[2] += dz / steps; this.resolve(2);
-        if (held && this.bikeBlocked()) { this.pos[0] = px; this.pos[2] = pz; this.vel = 0; break; }
+        if (held && this.bikeBlocked()) { this.pos[0] = px; this.pos[2] = pz; this.vel = 0; this.svel = 0; break; }
       }
       moved = Math.hypot(this.pos[0] - before[0], this.pos[2] - before[2]);
-      if (moved < Math.abs(this.vel) * dt * 0.2) this.vel *= 0.5; // pressed against a wall
+      if (moved < speed * dt * 0.2) { this.vel *= 0.5; this.svel *= 0.5; } // pressed against a wall
     }
     if (held) {
       this.world.placeBikeHeld(this.pos, this.yaw);
@@ -419,13 +454,20 @@ export class Game {
     const pend = this.lookPend;
     if (pend[0] === 0 && pend[1] === 0) return;
     if (this.mode !== 'world' || this.ui.isOpen()) { pend[0] = 0; pend[1] = 0; return; }
+    const sens = Math.pow(2, (this.settings.lookSens - 0.5) * 2); // 0.5x … 2x
+    if (this.input.lookLocked) {
+      // captured mouse: applied as it comes (a mouse is precise; smoothing it only feels like lag)
+      this.yaw -= pend[0] * MOUSE_YAW * sens;
+      this.lookPitch = clamp(this.lookPitch - pend[1] * MOUSE_PITCH * sens, -1.1, 0.9);
+      pend[0] = 0; pend[1] = 0;
+      return;
+    }
     const tau = this.input.lookIsMouse ? 0.012 : 0.05;
     const k = dt > 0 ? 1 - Math.exp(-dt / tau) : 0;
     const dx = pend[0] * k, dy = pend[1] * k;
     pend[0] -= dx; pend[1] -= dy;
     if (Math.abs(pend[0]) < 0.02) pend[0] = 0;
     if (Math.abs(pend[1]) < 0.02) pend[1] = 0;
-    const sens = Math.pow(2, (this.settings.lookSens - 0.5) * 2); // 0.5x … 2x
     this.yaw -= dx * LOOK_YAW * sens;
     this.lookPitch = clamp(this.lookPitch - dy * LOOK_PITCH * sens, -0.7, 0.55);
   }
@@ -674,7 +716,11 @@ export class Game {
     this.renderer.dynamicScale = q === 'auto' ? Game.LEVELS[this.gov.level] : 1;
     this.renderer.setQuality(q === 'auto' ? 'mid' : q);
     this.input.stickMode = s.stick;
+    if (!s.pcMouse && this.input.locked) this.unlockOnPurpose = true;
+    this.input.setMouseMode(s.pcMouse);
     document.documentElement.classList.toggle('ctl-pad', !s.stick);
+    document.documentElement.classList.toggle('pc-classic', !s.pcMouse);
+    this.lockHintShown = null;
   }
   openSettings(after: () => void) {
     this.ui.settings({ ...this.settings }, (s) => { this.settings = { ...s, lang: this.settings.lang, warned: this.settings.warned }; writeSettings(this.settings); this.applySettings(); },
@@ -684,6 +730,7 @@ export class Game {
   // ================================================================= title / run start
   showTitle() {
     this.session++;
+    this.relock = false; // a new run starts with a click, not with the mouse already taken
     this.fovTarget = 65; this.fovSpeed = 50;
     this.mode = 'title';
     this.view = 'facility';
@@ -961,7 +1008,21 @@ export class Game {
     this.camOverride = { fromPos: [...this.camera.position] as V3, fromQuat: [...this.camera.quaternion] as Q, pos, quat, k: 0, speed };
   }
 
-  private placePlayer(p: V3, yaw: number) { this.pos = [p[0], EYE, p[2]]; this.yaw = yaw; this.pitch = 0; this.lookPitch = 0; this.vel = 0; this.turnVel = 0; this.camOverride = null; }
+  private placePlayer(p: V3, yaw: number) { this.pos = [p[0], EYE, p[2]]; this.yaw = yaw; this.pitch = 0; this.lookPitch = 0; this.vel = 0; this.svel = 0; this.turnVel = 0; this.camOverride = null; }
+
+  /** PC: "click to look with the mouse" — shown while walking about and the mouse is not captured. */
+  private lockHintShown: boolean | null = null;
+  /** the mouse was captured before a menu/cutscene took it: capture it again when walking resumes */
+  private relock = false;
+  private updateLockHint() {
+    const show = this.mode === 'world' && !this.ui.isOpen() && !this.paused && this.input.mouseMode && !this.input.touchMode && !this.input.locked && !this.input.dragLook;
+    if (show === this.lockHintShown) return;
+    this.lockHintShown = show;
+    const el = document.getElementById('lock-hint');
+    if (!el) return;
+    if (show) el.textContent = L('画面をクリックすると、マウスで見回せます（Esc で解除）', 'Click the view to look around with the mouse (Esc lets go)');
+    el.hidden = !show;
+  }
 
   // ================================================================= intro (§4)
   beginIntro() {
@@ -1810,15 +1871,18 @@ export class Game {
     const b = this.bedroom; if (!b) return;
     this.caretakerBed?.update(dt);
     if (this.mode === 'bedroom' && !this.ui.isOpen() && !this.bedDone) {
-      const h = this.input.held;
-      const dir = (h.right ? 1 : 0) - (h.left ? 1 : 0);
+      const h = this.input.held, ax = this.input.axis;
+      // right = D / → / E, or the stick pushed right (A/D are 'sideways' keys in the mouse scheme; here they turn)
+      const dir = (h.right || h.sideR || ax.turn < -0.3 ? 1 : 0) - (h.left || h.sideL || ax.turn > 0.3 ? 1 : 0);
       if (dir !== 0) this.bedIdle = 0; else this.bedIdle += dt;
       let v = dir * 0.42;
       if (this.bedIdle > 9 && b.t < 1) v = 0.25; // accessibility: turn on its own after a while
       b.t = clamp(b.t + v * dt, 0, 1);
       if (!this.bedHint && this.time > 0 && this.bedIdle > 3.5 && b.t < 0.2) {
         this.bedHint = true;
-        this.ui.toast(this.ui.touch ? L('十字キーの右で、右を向く', 'Press right on the D-pad to look right') : L('D／→ で右を向く', 'D / → to look right'), 6000);
+        this.ui.toast(this.ui.touch
+          ? (this.settings.stick ? L('左下を親指で右へ倒して、右を向く', 'Push the stick (lower left) to the right to look right') : L('十字キーの右で、右を向く', 'Press right on the D-pad to look right'))
+          : L('D／→ で右を向く', 'D / → to look right'), 6000);
       }
       if (b.t > 0.97) {
         this.bedLookHeld += dt;

@@ -18,22 +18,26 @@
 - **怖さの作り**：下の階ほど暗く弱っていく照明、コンクリートに響く足音とノック、階ごとに一度だけ起きる異変（通路の奥に停まっている「自分の自転車」、扉の内側に増えていく手形など）、場面で変わるBGM、画面の向こうから飛びかかってくる管理人。
 - **Xでポスト**：ゲームオーバーやクリアの画面から、どのフロアまで進んだか・誤答の回数・クリア記録をXに投稿できます。
 - **日本語 / English**：ブラウザの言語で自動で切り替わり、タイトル画面と設定からも変えられます。
-- PCはキーボード、スマホは左下のスティックと画面ドラッグ（横画面推奨。設定で十字キーにも切り替え可）。外部ライブラリを使わない自前の WebGL2 エンジンで動いています。
+- PCはキーボードとマウス（画面をクリックすると、マウスを動かすだけで見回せます）、スマホは左下のスティックと画面ドラッグ（横画面推奨。設定で十字キーにも切り替え可）。外部ライブラリを使わない自前の WebGL2 エンジンで動いています。
 - Ver.2.1：スマホでの動きと画質を改善。視点はなめらかに、高リフレッシュレート画面では一定のフレームレートで、重い端末では解像度を少しずつ下げて保ちます（設定の「描画品質：自動」）。コンクリートの汚れや濡れた床、物の足元の影を追加。
+- Ver.2.2：PCの操作を一般的なPCゲームの形に。画面をクリックするとマウスで見回せて（Esc で解除）、A／D は横歩き、クリックで調べる。斜め移動の速さをそろえ、メニューを閉じると自動でマウス操作に戻ります。
 
 ## 操作
 
 | 操作 | PC | スマホ |
 | --- | --- | --- |
 | 前進／後退 | W／S（↑／↓）長押し | 左下を親指で 上／下（スティック） |
-| 向きを変える | A／D（←／→） | 左下を親指で 左／右（歩きながらでも可） |
+| 横に動く | A／D | ― |
+| 向きを変える | マウス、または ←／→・Q／E | 左下を親指で 左／右（歩きながらでも可） |
 | 早歩き | Shift | ― |
-| 見回す（任意） | マウスでドラッグ | 画面の右側をドラッグ（速さは設定で変更可） |
-| 調べる・選ぶ | Space | 画面下の表示をタップ、または対象をダブルタップ |
+| 見回す | 画面をクリック → マウスを動かす（Esc でマウスを解放） | 画面の右側をドラッグ（速さは設定で変更可） |
+| 調べる・選ぶ | 左クリック または Space | 画面下の表示をタップ、または対象をダブルタップ |
 | 道具 | I | 「道具」ボタン |
 | 照合盤の数字 | 1〜5、Backspace で「閉」（1Fの行先「10」は 0） | 各ボタンをダブルタップ |
 | 遭遇場面の選択 | 1〜3、または W／S と Space | 選択肢をダブルタップ |
 | 一時停止・閉じる | Esc | 右上の一時停止 |
+
+設定の「PCの操作」を「従来（A/Dで旋回）」にすると、Ver.2.1 までの操作（A／D で向きを変え、マウスはドラッグで見回す）に戻せます。
 
 ## フォルダ
 
@@ -97,7 +101,8 @@ It's 11 p.m. and you only came back for your bike on the tenth floor. A power cu
 - Contains sudden loud sounds, flashes and jump scares. You can tone them down in Settings.
 - Post how far you got to X from the game over and ending screens.
 - Japanese and English (picked from your browser language; switch on the title screen or in Settings).
-- Keyboard on PC; on phones an analog stick in the lower left plus drag to look (landscape recommended; the old D-pad is in Settings). Custom WebGL2 engine, no external libraries.
+- PC: keyboard and mouse — click the view, then just move the mouse to look (Esc lets go); W/S walk, A/D strafe, click or Space to inspect. Phones: an analog stick in the lower left plus drag to look (landscape recommended; the old D-pad is in Settings). Custom WebGL2 engine, no external libraries.
 - Ver.2.1: smoother on phones — the view turns smoothly, high-refresh screens get an even frame rate, slower devices lower the resolution step by step instead of stuttering (Settings → Graphics: Auto). Concrete stains, damp floors and contact shadows.
+- Ver.2.2: PC controls like most PC games — click to capture the mouse and look around, A/D strafe, left click inspects, diagonal walking no faster than straight, the mouse is taken back automatically when a menu closes. The old scheme (A/D turn, drag to look) is in Settings → PC controls.
 - Build: `npm install && npm run build:web` (Node 18+). Tests: `npm run build:debug`, then `tools/playtest*.mjs` (Playwright).
 - License: MIT. Code, text and music made with the help of Claude, Anthropic's AI.

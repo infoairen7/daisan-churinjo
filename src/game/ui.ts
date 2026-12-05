@@ -209,7 +209,7 @@ export class GameUI {
     el.hidden = false;
     el.innerHTML = this.touch
       ? `<strong>${esc(label)}</strong><span>${esc(L(`ここをタップで${action}`, `Tap here: ${action}`))}</span>`
-      : `<kbd>SPACE</kbd><span>${esc(L(`${label}を${action}`, `${action} ${label}`))}</span>`;
+      : `<kbd><span class="k-space">SPACE</span><span class="k-click">${esc(L('クリック', 'CLICK'))}</span></kbd><span>${esc(L(`${label}を${action}`, `${action} ${label}`))}</span>`;
   }
   setHint(text: string, sub = '') {
     const el = this.hud.querySelector<HTMLElement>('#hud-hint')!;
@@ -217,7 +217,7 @@ export class GameUI {
     el.hidden = !text;
   }
   controlsHint(): string {
-    return this.touch ? (document.documentElement.classList.contains('ctl-pad') ? L('十字キー：上下で前後　左右で向きを変える', 'D-pad: up/down to move, left/right to turn') : L('左下を親指で：上下で前後　左右で向きを変える', 'Thumb on the lower left: up/down to walk, left/right to turn')) : L('W 前進　S 後退　A／D 旋回　Shift 早歩き', 'W forward · S back · A/D turn · Shift walk faster');
+    return this.touch ? (document.documentElement.classList.contains('ctl-pad') ? L('十字キー：上下で前後　左右で向きを変える', 'D-pad: up/down to move, left/right to turn') : L('左下を親指で：上下で前後　左右で向きを変える', 'Thumb on the lower left: up/down to walk, left/right to turn')) : (document.documentElement.classList.contains('pc-classic') ? L('W 前進　S 後退　A／D 旋回　Shift 早歩き', 'W forward · S back · A/D turn · Shift walk faster') : L('W／S 前後　A／D 横歩き　マウスで見回す（画面をクリック）', 'W/S forward/back · A/D sideways · mouse to look (click the view)'));
   }
   setWarning(on: boolean) { this.root.classList.toggle('is-warning', on); this.hud.querySelector<HTMLElement>('#hud-warn')!.hidden = !on; }
   setHeld(item: string | null) {
@@ -293,7 +293,7 @@ export class GameUI {
         <img class="title-lockup" src="${UI.title_lockup}" alt="${esc(GAME_TITLE())}">
         ${isEn() ? '<p class="title-en">BICYCLE PARKING No.3</p>' : ''}
         <p class="title-sub">${L('深夜23時。10階から自転車を降ろすだけのはずだった。', '11 p.m. All I had to do was bring my bike down from the tenth floor.')}</p>
-        <p class="demo-tag">${opts.demo ? L('v2 デモ版　10階建て・管理人との遭遇', 'v2 DEMO  ·  ten floors, caretaker encounters') : L('Ver.2.1　動きと画質を改善しました', 'Ver.2.1  ·  smoother and sharper')}</p>
+        <p class="demo-tag">${opts.demo ? L('v2 デモ版　10階建て・管理人との遭遇', 'v2 DEMO  ·  ten floors, caretaker encounters') : L('Ver.2.2　PCの操作を改善しました', 'Ver.2.2  ·  better mouse & keyboard controls')}</p>
         <div class="menu">
           <button class="btn primary" data-act="new">${S.newGame}</button>
           ${opts.demo ? `<button class="btn" data-act="demo">${L('デモ：場面を選ぶ', 'Demo: choose a scene')}</button>` : ''}
@@ -331,16 +331,17 @@ export class GameUI {
     const el = this.open('help', `
       <div class="card"><h2>${L('操作方法', 'Controls')}</h2>
         <table class="keys">
-          <tr><th>${L('前進／後退', 'Forward / back')}</th><td><kbd>W</kbd> <kbd>S</kbd>${L('（長押し）', ' (hold)')}</td><td>${L('十字キー 上／下', 'D-pad up / down')}</td></tr>
-          <tr><th>${L('左右を向く', 'Turn')}</th><td><kbd>A</kbd> <kbd>D</kbd>${L('（横移動しない）', ' (no strafing)')}</td><td>${L('十字キー 左／右', 'D-pad left / right')}</td></tr>
+          <tr><th>${L('前進／後退', 'Forward / back')}</th><td><kbd>W</kbd> <kbd>S</kbd>${L('（長押し）', ' (hold)')}</td><td>${L('スティック 上／下', 'Stick up / down')}</td></tr>
+          <tr><th>${L('横に動く', 'Step sideways')}</th><td><kbd>A</kbd> <kbd>D</kbd></td><td>―</td></tr>
+          <tr><th>${L('向きを変える', 'Turn')}</th><td>${L('マウス、または', 'Mouse, or ')}<kbd>←</kbd> <kbd>→</kbd>／<kbd>Q</kbd> <kbd>E</kbd></td><td>${L('スティック 左／右', 'Stick left / right')}</td></tr>
           <tr><th>${L('早歩き', 'Walk faster')}</th><td><kbd>Shift</kbd>${L('（押しながら）', ' (hold)')}</td><td>―</td></tr>
-          <tr><th>${L('見回す（任意）', 'Look around (optional)')}</th><td>${L('マウスでドラッグ', 'Drag with the mouse')}</td><td>${L('画面をドラッグ', 'Drag the screen')}</td></tr>
-          <tr><th>${L('調べる・選ぶ', 'Inspect / select')}</th><td><kbd>SPACE</kbd></td><td>${L('同じ対象をダブルタップ', 'Double-tap the same thing')}</td></tr>
+          <tr><th>${L('見回す', 'Look around')}</th><td>${L('画面をクリックするとマウスで視点を操作（<kbd>Esc</kbd>で解除）', 'Click the view, then move the mouse (<kbd>Esc</kbd> lets go)')}</td><td>${L('画面をドラッグ', 'Drag the screen')}</td></tr>
+          <tr><th>${L('調べる・選ぶ', 'Inspect / select')}</th><td><kbd>SPACE</kbd>${L('／左クリック', ' / left click')}</td><td>${L('画面下の表示をタップ', 'Tap the prompt')}</td></tr>
           <tr><th>${L('道具', 'Items')}</th><td>${L('「道具」で', '"Items" + ')}<kbd>SPACE</kbd>／<kbd>I</kbd></td><td>${L('「道具」をタップ', 'Tap "Items"')}</td></tr>
           <tr><th>${L('画面内の移動', 'Move between buttons')}</th><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>${L('でフォーカス', '')}</td><td>${L('項目をダブルタップ', 'Double-tap a button')}</td></tr>
           <tr><th>${L('閉じる・一時停止', 'Close / pause')}</th><td><kbd>Esc</kbd></td><td>${L('閉じる／一時停止ボタン', 'Close / pause button')}</td></tr>
         </table>
-        <p class="muted">${L('照合盤では数字キー<kbd>1</kbd>〜<kbd>5</kbd>も使えます。マウスは不要です。', 'On the check panel you can also use the number keys <kbd>1</kbd>–<kbd>5</kbd>. No mouse needed.')}</p>
+        <p class="muted">${L('照合盤では数字キー<kbd>1</kbd>〜<kbd>5</kbd>も使えます。マウスがなくても遊べます。A／D で向きを変える従来の操作は「設定」で選べます。', 'On the check panel you can also use the number keys <kbd>1</kbd>–<kbd>5</kbd>. Playable without a mouse. The classic scheme (A/D turn) is in Settings.')}</p>
         <div class="row"><button class="btn primary" data-close>${S.close}</button></div></div>`, { onClose: () => { this.close('help'); onClose(); } });
     this.focus(el.querySelector('[data-close]'));
   }
@@ -548,6 +549,7 @@ export class GameUI {
     const el = this.open('settings', `
       <div class="card settings"><h2>${S.settings}</h2>
         <div class="set-row"><span>言語 / Language</span><button class="btn toggle" data-set="lang">${isEn() ? 'English' : '日本語'}</button></div>
+        ${tg('pcMouse', L('PCの操作', 'PC controls'), labels().pcMouse[0], labels().pcMouse[1])}
         ${tg('stick', L('移動操作（タッチ）', 'Touch movement'), labels().stick[0], labels().stick[1])}
         ${sl('lookSens', L('視点の動く速さ', 'Look speed'))}
         ${tg('headBob', L('歩くときの揺れ', 'Head bob'), labels().headBob[0], labels().headBob[1])}
@@ -722,6 +724,7 @@ const labels = () => ({
   largeText: [L('大', 'Large'), L('標準', 'Normal')],
   caretakerHi: [L('高精細', 'Detailed'), L('軽量', 'Light')],
   stick: [L('スティック', 'Stick'), L('ボタン', 'Buttons')],
+  pcMouse: [L('マウス＋横移動', 'Mouse + strafe'), L('従来（A/Dで旋回）', 'Classic (A/D turn)')],
   headBob: [L('あり', 'On'), L('なし', 'Off')],
 });
 const qualityLabel = (q: string) => (({ auto: L('自動', 'Auto'), low: L('低', 'Low'), mid: L('標準', 'Medium'), high: L('高', 'High') } as any)[q]);

@@ -1,18 +1,36 @@
-// Keyboard + touch input. W/S move, A/D turn (never strafe), Space = one action per press.
+// Keyboard + touch input. Space = one action per press.
+// PC (v2.2, default): click the view to capture the mouse (pointer lock) — moving the mouse looks around, a click
+// uses what the reticle is on, Esc lets the mouse go (and pauses). W/S walk, A/D step sideways, ←/→ and Q/E turn
+// (so the game still plays with the keyboard alone). The classic scheme (A/D turn, drag to look) is in Settings.
 // Touch (v3): an analog stick in the lower-left (up/down = walk, left/right = turn, both at once is fine);
 // the four-button D-pad remains as an option. Drag anywhere else to look; world taps keep the double-tap rule (§10).
 // Look deltas are only collected here — the game spreads them over frames so the view turns smoothly even when
 // touch events arrive unevenly (Android sends 60–240 per second, never in step with the display).
 
 export type MoveKey = 'fwd' | 'back' | 'left' | 'right';
-type Held = Record<MoveKey, boolean> & { run: boolean };
+type Held = Record<MoveKey, boolean> & { run: boolean; sideL: boolean; sideR: boolean };
 export type KeyAction =
   | { type: 'interact' } | { type: 'tools' } | { type: 'pause' } | { type: 'memo' } | { type: 'light' }
   | { type: 'nav'; dir: 'up' | 'down' | 'left' | 'right' } | { type: 'digit'; d: number } | { type: 'backspace' }
   | { type: 'enter' };
 
 export class Input {
-  held: Held = { fwd: false, back: false, left: false, right: false, run: false };
+  held: Held = { fwd: false, back: false, left: false, right: false, run: false, sideL: false, sideR: false };
+  /** PC: A/D step sideways and the mouse is captured to look (false = classic: A/D turn, drag to look) */
+  mouseMode = true;
+  /** the mouse is captured right now (pointer lock) */
+  locked = false;
+  /** the browser refused the capture (e.g. inside a frame that does not allow it): fall back to dragging */
+  private lockFailed = false;
+  /** when the capture last ended (Chrome refuses a new one for about a second after the player pressed Esc) */
+  private lockLostAt = -1e9;
+  /** the pending request was made by the game itself (re-capture after a menu), not by a click */
+  private lockReqAuto = false;
+  /** the game says whether a click may capture the mouse (only while walking about, no menu open) */
+  canLock: () => boolean = () => false;
+  onLockChange: (locked: boolean) => void = () => {};
+  /** the last look movement came from the captured mouse (applied raw, own sensitivity) */
+  lookLocked = false;
   /** analog stick: move -1..1 (forward +), turn -1..1 (left +); 0 when the stick is not held */
   axis = { move: 0, turn: 0 };
   /** touch movement with the stick (false = the four buttons); set from the settings */
@@ -92,6 +110,15 @@ export class Input {
         try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
         return;
       }
+      if (e.pointerType === 'mouse' && this.mouseMode && !this.lockFailed && e.button === 0 && this.canLock()) {
+        if (this.locked) { this.onKey({ type: 'interact' }, new KeyboardEvent('keydown')); return; } // click = use what the reticle is on
+        const wait = 1150 - (performance.now() - this.lockLostAt);
+        if (wait > 0) setTimeout(() => { if (!this.locked && this.canLock()) this.requestLock(); }, wait); // still within the click's activation
+        else this.requestLock();
+        // if the capture is refused this press still drags the view (while captured clientX stays put: no double turn)
+        drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        return;
+      }
       down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), type: e.pointerType };
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
       try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
@@ -104,7 +131,7 @@ export class Input {
       drag.x = e.clientX; drag.y = e.clientY;
       // ignore the first few pixels so a tap never turns the view
       if (down && down.id === e.pointerId && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8) return;
-      if (dx || dy) { this.lookIsMouse = e.pointerType === 'mouse'; this.onLook(dx, dy); }
+      if (dx || dy) { this.lookIsMouse = e.pointerType === 'mouse'; this.lookLocked = false; this.onLook(dx, dy); }
     });
     canvas.addEventListener('pointerup', (e) => {
       if (stickEnd(e)) return;
@@ -116,6 +143,23 @@ export class Input {
     });
     canvas.addEventListener('pointercancel', (e) => { if (stick?.id === e.pointerId) { stick = null; this.axis.move = 0; this.axis.turn = 0; restStick(); } down = null; drag = null; });
     this.releaseStick = () => { stick = null; this.axis.move = 0; this.axis.turn = 0; restStick(); };
+    // captured mouse: every movement looks around, no button needed
+    document.addEventListener('mousemove', (e) => {
+      if (!this.locked) return;
+      // browsers now and then report a jump of hundreds of pixels in one event (right after capture, or a
+      // cursor warp): a real hand moves a few dozen per event at most, so such a spike would only flick the view
+      if (Math.abs(e.movementX) > 250 || Math.abs(e.movementY) > 250) return;
+      if (e.movementX || e.movementY) { this.lookIsMouse = true; this.lookLocked = true; this.onLook(e.movementX, e.movementY); }
+    });
+    document.addEventListener('pointerlockchange', () => {
+      const now = document.pointerLockElement === canvas;
+      if (now === this.locked) return;
+      this.locked = now;
+      document.documentElement.classList.toggle('is-locked', now);
+      if (!now) { this.releaseAll(); this.lockLostAt = performance.now(); }
+      this.onLockChange(now);
+    });
+    document.addEventListener('pointerlockerror', () => this.lockError());
     for (const ev of ['touchstart', 'touchend', 'touchmove', 'gesturestart', 'dblclick'] as const) {
       canvas.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
     }
@@ -137,6 +181,29 @@ export class Input {
       btn.addEventListener('contextmenu', (e) => e.preventDefault());
     });
   }
+
+  /** capture the mouse. auto = the game asks again after a menu closed: a refusal then means nothing */
+  requestLock(auto = false) {
+    if (this.locked || this.lockFailed || !this.mouseMode) return;
+    const el = this.canvas as any;
+    if (!el.requestPointerLock) { this.lockFailed = true; return; }
+    this.lockReqAuto = auto;
+    try {
+      const r = el.requestPointerLock({ unadjustedMovement: false });
+      if (r && typeof r.catch === 'function') r.catch(() => this.lockError());
+    } catch { this.lockError(); }
+  }
+  private lockError() {
+    if (this.locked) return;
+    if (this.lockReqAuto) return;
+    // refused right after the player let go with Esc: the browser's cool-down, not a lasting refusal
+    if (performance.now() - this.lockLostAt < 2500) return;
+    this.lockFailed = true;
+  }
+  /** let the mouse go (a menu opened, the walk ended) — not a request to pause */
+  unlock() { if (this.locked) document.exitPointerLock?.(); }
+  /** dragging is the fallback when capture is off or refused */
+  get dragLook() { return !this.mouseMode || this.lockFailed; }
 
   /** is (x, y) in the lower-left area that starts the stick (set up in the constructor) */
   stickZone: (x: number, y: number) => boolean = () => false;
@@ -184,8 +251,8 @@ export class Input {
     switch (code) {
       case 'KeyW': case 'ArrowUp': return 'fwd';
       case 'KeyS': case 'ArrowDown': return 'back';
-      case 'KeyA': case 'ArrowLeft': return 'left';
-      case 'KeyD': case 'ArrowRight': return 'right';
+      case 'KeyA': case 'ArrowLeft': case 'KeyQ': return 'left';
+      case 'KeyD': case 'ArrowRight': case 'KeyE': return 'right';
     }
     return null;
   }
@@ -194,10 +261,21 @@ export class Input {
     const k = (c: string[]) => c.some((x) => this.keyHeld.has(x));
     this.held.fwd = k(['KeyW', 'ArrowUp']) || this.padHeld.fwd.size > 0;
     this.held.back = k(['KeyS', 'ArrowDown']) || this.padHeld.back.size > 0;
-    this.held.left = k(['KeyA', 'ArrowLeft']) || this.padHeld.left.size > 0;
-    this.held.right = k(['KeyD', 'ArrowRight']) || this.padHeld.right.size > 0;
+    if (this.mouseMode) {
+      // A/D step sideways; arrows and Q/E turn
+      this.held.left = k(['ArrowLeft', 'KeyQ']) || this.padHeld.left.size > 0;
+      this.held.right = k(['ArrowRight', 'KeyE']) || this.padHeld.right.size > 0;
+      this.held.sideL = k(['KeyA']);
+      this.held.sideR = k(['KeyD']);
+    } else {
+      this.held.left = k(['KeyA', 'ArrowLeft', 'KeyQ']) || this.padHeld.left.size > 0;
+      this.held.right = k(['KeyD', 'ArrowRight', 'KeyE']) || this.padHeld.right.size > 0;
+      this.held.sideL = false; this.held.sideR = false;
+    }
     this.held.run = k(['ShiftLeft', 'ShiftRight']);
   }
+  /** settings changed: re-read the keys under the new scheme */
+  setMouseMode(on: boolean) { this.mouseMode = on; if (!on) this.unlock(); this.recompute(); }
 
   releaseAll() {
     this.releaseStick();
