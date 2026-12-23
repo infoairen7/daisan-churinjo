@@ -62,6 +62,8 @@ export class GameUI {
   private armed: { el: HTMLElement; t: number; x: number; y: number } | null = null;
   onToolsButton: Handler = () => {};
   onPauseButton: Handler = () => {};
+  onLightButton: Handler = () => {};
+  onBackButton: Handler = () => {};
   /** v3: touch — tapping the prompt uses what the reticle is on (no need to double-tap a small 3D object) */
   onPromptTap: Handler = () => {};
 
@@ -71,6 +73,12 @@ export class GameUI {
     this.layer = root.querySelector('#overlays')!;
     this.fadeEl = root.querySelector('#fade')!;
     this.hud.querySelector<HTMLElement>('#btn-tools')!.addEventListener('click', (e) => { e.stopPropagation(); this.onToolsButton(); });
+    // pointerdown, not click: these are used with the other thumb already on the stick
+    for (const [id, f] of [['#btn-light', () => this.onLightButton()], ['#btn-back', () => this.onBackButton()]] as const) {
+      const b = this.hud.querySelector<HTMLElement>(id)!;
+      b.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); f(); });
+      b.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
     this.hud.querySelector<HTMLElement>('#btn-pause')!.addEventListener('click', (e) => { e.stopPropagation(); this.onPauseButton(); });
     this.hud.querySelector<HTMLElement>('#hud-prompt')!.addEventListener('click', (e) => { if (!this.touch) return; e.stopPropagation(); this.onPromptTap(); });
     // icons for static markup
@@ -226,7 +234,7 @@ export class GameUI {
     el.hidden = false;
     el.innerHTML = `${icon(ITEM_INFO[item].icon)}<span>${L('使用中：', 'Using: ')}${ITEM_INFO[item].name}</span><small>${this.touch ? L('道具で解除', 'Items to cancel') : L('Escで解除', 'Esc to cancel')}</small>`;
   }
-  setLightOn(on: boolean) { this.hud.querySelector<HTMLElement>('#hud-light')!.hidden = !on; }
+  setLightOn(on: boolean) { this.root.querySelector('#btn-light')?.classList.toggle('is-on', on); this.hud.querySelector<HTMLElement>('#hud-light')!.hidden = !on; }
   toast(text: string, ms = 2600) {
     const el = this.root.querySelector<HTMLElement>('#toast')!;
     el.textContent = text; el.hidden = false; el.classList.remove('is-out');
@@ -293,7 +301,7 @@ export class GameUI {
         <img class="title-lockup" src="${UI.title_lockup}" alt="${esc(GAME_TITLE())}">
         ${isEn() ? '<p class="title-en">BICYCLE PARKING No.3</p>' : ''}
         <p class="title-sub">${L('深夜23時。10階から自転車を降ろすだけのはずだった。', '11 p.m. All I had to do was bring my bike down from the tenth floor.')}</p>
-        <p class="demo-tag">${opts.demo ? L('v2 デモ版　10階建て・管理人との遭遇', 'v2 DEMO  ·  ten floors, caretaker encounters') : L('Ver.2.2　PCの操作を改善しました', 'Ver.2.2  ·  better mouse & keyboard controls')}</p>
+        <p class="demo-tag">${opts.demo ? L('v2 デモ版　10階建て・管理人との遭遇', 'v2 DEMO  ·  ten floors, caretaker encounters') : L('Ver.2.3　管理人が、変わりました', 'Ver.2.3  ·  the caretaker has changed')}</p>
         <div class="menu">
           <button class="btn primary" data-act="new">${S.newGame}</button>
           ${opts.demo ? `<button class="btn" data-act="demo">${L('デモ：場面を選ぶ', 'Demo: choose a scene')}</button>` : ''}
@@ -332,15 +340,18 @@ export class GameUI {
       <div class="card"><h2>${L('操作方法', 'Controls')}</h2>
         <table class="keys">
           <tr><th>${L('前進／後退', 'Forward / back')}</th><td><kbd>W</kbd> <kbd>S</kbd>${L('（長押し）', ' (hold)')}</td><td>${L('スティック 上／下', 'Stick up / down')}</td></tr>
-          <tr><th>${L('横に動く', 'Step sideways')}</th><td><kbd>A</kbd> <kbd>D</kbd></td><td>―</td></tr>
+          <tr><th>${L('横に動く', 'Step sideways')}</th><td><kbd>A</kbd> <kbd>D</kbd></td><td>${L('設定で選択', 'In Settings')}</td></tr>
           <tr><th>${L('向きを変える', 'Turn')}</th><td>${L('マウス、または', 'Mouse, or ')}<kbd>←</kbd> <kbd>→</kbd>／<kbd>Q</kbd> <kbd>E</kbd></td><td>${L('スティック 左／右', 'Stick left / right')}</td></tr>
-          <tr><th>${L('早歩き', 'Walk faster')}</th><td><kbd>Shift</kbd>${L('（押しながら）', ' (hold)')}</td><td>―</td></tr>
+          <tr><th>${L('早歩き', 'Walk faster')}</th><td><kbd>Shift</kbd>${L('（押しながら）', ' (hold)')}</td><td>${L('スティックを大きく前へ', 'Push the stick far forward')}</td></tr>
+          <tr><th>${L('振り返る', 'Turn round')}</th><td><kbd>X</kbd></td><td>${L('「後ろ」をタップ', 'Tap "Behind"')}</td></tr>
+          <tr><th>${L('ライト', 'Phone light')}</th><td><kbd>F</kbd></td><td>${L('「ライト」をタップ', 'Tap "Light"')}</td></tr>
           <tr><th>${L('見回す', 'Look around')}</th><td>${L('画面をクリックするとマウスで視点を操作（<kbd>Esc</kbd>で解除）', 'Click the view, then move the mouse (<kbd>Esc</kbd> lets go)')}</td><td>${L('画面をドラッグ', 'Drag the screen')}</td></tr>
           <tr><th>${L('調べる・選ぶ', 'Inspect / select')}</th><td><kbd>SPACE</kbd>${L('／左クリック', ' / left click')}</td><td>${L('画面下の表示をタップ', 'Tap the prompt')}</td></tr>
           <tr><th>${L('道具', 'Items')}</th><td>${L('「道具」で', '"Items" + ')}<kbd>SPACE</kbd>／<kbd>I</kbd></td><td>${L('「道具」をタップ', 'Tap "Items"')}</td></tr>
           <tr><th>${L('画面内の移動', 'Move between buttons')}</th><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>${L('でフォーカス', '')}</td><td>${L('項目をダブルタップ', 'Double-tap a button')}</td></tr>
           <tr><th>${L('閉じる・一時停止', 'Close / pause')}</th><td><kbd>Esc</kbd></td><td>${L('閉じる／一時停止ボタン', 'Close / pause button')}</td></tr>
         </table>
+        <p class="muted">${L('ゲームコントローラー：左スティックで移動、右スティックで見回す、A 調べる、B 戻る・一時停止、X 道具、Y ライト、RB 振り返る、LT 早歩き。', 'Controller: left stick moves, right stick looks, A inspect, B back / pause, X items, Y light, RB turn round, LT walk faster.')}</p>
         <p class="muted">${L('照合盤では数字キー<kbd>1</kbd>〜<kbd>5</kbd>も使えます。マウスがなくても遊べます。A／D で向きを変える従来の操作は「設定」で選べます。', 'On the check panel you can also use the number keys <kbd>1</kbd>–<kbd>5</kbd>. Playable without a mouse. The classic scheme (A/D turn) is in Settings.')}</p>
         <div class="row"><button class="btn primary" data-close>${S.close}</button></div></div>`, { onClose: () => { this.close('help'); onClose(); } });
     this.focus(el.querySelector('[data-close]'));
@@ -551,8 +562,10 @@ export class GameUI {
         <div class="set-row"><span>言語 / Language</span><button class="btn toggle" data-set="lang">${isEn() ? 'English' : '日本語'}</button></div>
         ${tg('pcMouse', L('PCの操作', 'PC controls'), labels().pcMouse[0], labels().pcMouse[1])}
         ${tg('stick', L('移動操作（タッチ）', 'Touch movement'), labels().stick[0], labels().stick[1])}
+        ${tg('stickSide', L('スティックの左右', 'Stick left / right'), labels().stickSide[0], labels().stickSide[1])}
         ${sl('lookSens', L('視点の動く速さ', 'Look speed'))}
         ${tg('headBob', L('歩くときの揺れ', 'Head bob'), labels().headBob[0], labels().headBob[1])}
+        ${tg('haptics', L('振動（スマホ・コントローラー）', 'Vibration (phone, controller)'), labels().haptics[0], labels().haptics[1])}
         <div class="set-row"><span>${L('描画品質', 'Graphics')}</span><button class="btn toggle" data-set="quality">${qualityLabel(s.quality)}</button></div>
         ${sl('master', L('全体音量', 'Master volume'))}${sl('music', L('BGM', 'Music'))}${sl('sfx', L('効果音', 'Sound effects'))}${sl('amb', L('環境音', 'Ambience'))}
         ${tg('jumpScare', L('驚かし演出', 'Jump scares'), labels().jumpScare[0], labels().jumpScare[1])}
@@ -626,6 +639,7 @@ export class GameUI {
     const aria = (sel: string, text: string) => this.root.querySelector<HTMLElement>(sel)?.setAttribute('aria-label', text);
     set('#hud-name', GAME_TITLE());
     set('#btn-tools', S.tools);
+    set('#btn-light', L('ライト', 'Light')); set('#btn-back', L('後ろ', 'Behind'));
     set('#hud-warn [data-t]', L('警告中', 'WARNING'));
     set('#hud-light', L('ライト点灯中', 'Light on'));
     aria('#btn-pause', L('一時停止', 'Pause'));
@@ -723,6 +737,8 @@ const labels = () => ({
   reduceFlash: [L('オン', 'On'), L('オフ', 'Off')],
   largeText: [L('大', 'Large'), L('標準', 'Normal')],
   caretakerHi: [L('高精細', 'Detailed'), L('軽量', 'Light')],
+  stickSide: [L('横に動く', 'Step sideways'), L('向きを変える', 'Turn')],
+  haptics: [L('あり', 'On'), L('なし', 'Off')],
   stick: [L('スティック', 'Stick'), L('ボタン', 'Buttons')],
   pcMouse: [L('マウス＋横移動', 'Mouse + strafe'), L('従来（A/Dで旋回）', 'Classic (A/D turn)')],
   headBob: [L('あり', 'On'), L('なし', 'Off')],

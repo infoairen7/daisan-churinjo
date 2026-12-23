@@ -7,6 +7,7 @@ import { fetchModel } from '../engine/fetchmodel';
 import { type V3, type Q, quatYawPitch, quatLookDir, quatSlerp, quatAxisAngle, sub, clamp, lerp, smooth } from '../engine/math';
 import { World, EV_Z, slotZ, STEEL_DOOR_FLOOR, type Collider } from './world';
 import { Bedroom, Caretaker } from './ending';
+import { Pads } from './pad';
 import { Dread } from './dread';
 import { Encounters } from './encounter';
 import { GameUI, ITEM_INFO, S, type PanelModel } from './ui';
@@ -76,6 +77,7 @@ export class Game {
   world: World;
   camera = new Camera();
   input: Input;
+  pads = new Pads();
   audio: AudioManager;
   renderer: Renderer;
   templates: Record<string, ModelTemplate>;
@@ -176,8 +178,13 @@ export class Game {
     this.input.onKey = (a, e) => this.onKey(a, e);
     this.input.onTap = (x, y, type) => this.onTap(x, y, type);
     this.input.onLook = (dx, dy) => this.onLook(dx, dy);
-    this.input.onAnyTouch = () => { if (!this.ui.touch) { this.ui.touch = true; this.refreshHints(); } };
-    this.input.onAnyKey = () => { if (this.ui.touch) { this.ui.touch = false; this.refreshHints(); } };
+    this.input.onAnyTouch = () => { this.pads.active = false; if (!this.ui.touch) { this.ui.touch = true; this.refreshHints(); } };
+    this.input.onAnyKey = () => { this.pads.active = false; if (this.ui.touch) { this.ui.touch = false; this.refreshHints(); } };
+    this.pads.onAction = (a) => { this.audio.unlock(); this.onKey(a, new KeyboardEvent('keydown')); };
+    this.pads.onTurnBack = () => this.turnBack();
+    this.pads.onUse = () => { this.lockHintShown = null; };
+    this.ui.onLightButton = () => { if (this.mode === 'world' && !this.ui.isOpen()) this.toggleLight(); };
+    this.ui.onBackButton = () => this.turnBack();
     this.ui.onToolsButton = () => { if (this.mode === 'world' && !this.ui.isOpen()) this.openTools(); };
     this.ui.onPauseButton = () => { if ((this.mode === 'world' || this.mode === 'bedroom') && !this.ui.isOpen()) this.openPause(); };
     this.ui.onPromptTap = () => { if (this.mode === 'world' && !this.ui.isOpen()) this.onKey({ type: 'interact' }, new KeyboardEvent('keydown')); };
@@ -297,6 +304,8 @@ export class Game {
 
   private tick(dt: number) {
     this.renderer.resize(this.viewW, this.viewH);
+    const ql = this.settings.quality;
+    this.renderer.shadowsOn = ql === 'mid' || ql === 'high' || (ql === 'auto' && this.gov.level <= 3);
     this.refreshColliders();
     const cut = this.mode === 'cutscene' || this.mode === 'bedroom';
     if (cut !== this.cutFlag) { this.cutFlag = cut; this.ui.root.classList.toggle('is-cutscene', cut); }
@@ -305,6 +314,7 @@ export class Game {
     // back to walking after a menu, a cutscene or the pause: take the mouse again without another click
     else if (this.relock && !this.input.locked && this.input.canLock()) { this.relock = false; this.input.requestLock(true); }
     this.updateLockHint();
+    this.pads.poll(dt, this.ui.isOpen() || this.mode === 'title');
     if (!this.paused) {
       this.time += dt;
       for (const w of this.waits.slice()) { w.t -= dt; if (w.t <= 0) { this.waits.splice(this.waits.indexOf(w), 1); w.r(); } }
@@ -320,6 +330,7 @@ export class Game {
     else if (this.rolling) { this.audio.stopLoop('bicycle_roll_loop', 0.2); this.rolling = false; }
     if (this.mode === 'title') this.yaw += dt * 0.03;
     this.world.update(dt, this.time, this.camera);
+    if (this.caretaker?.root.visible) { this.caretaker.gaze = this.camera.position; this.caretaker.look.glint = 0; }
     this.caretaker?.update(dt);
     this.fx.update(dt);
     this.enc.update(dt);
@@ -358,10 +369,21 @@ export class Game {
     sp.enabled = this.lightOn;
     if (this.lightOn) {
       const f = this.camera.forward();
-      sp.position = [p[0] + f[0] * 0.1, p[1] - 0.15, p[2] + f[2] * 0.1];
-      sp.direction = f; sp.intensity = 7; sp.range = 10; sp.angle = 0.42;
+      // held low in the right hand, following the eyes a moment late: things throw shadows you can see move
+      const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw), hf = Math.hypot(f[0], f[2]) || 1;
+      sp.position = [p[0] + (f[0] / hf) * 0.12 + rx * 0.17, p[1] - 0.3 + Math.sin(this.bob * 0.5) * 0.012, p[2] + (f[2] / hf) * 0.12 + rz * 0.17];
+      const k = 1 - Math.exp(-dt * 13), ld = this.lightDir;
+      const aim: V3 = [f[0] - rx * 0.035, f[1] + 0.05 + Math.sin(this.bob) * 0.012, f[2] - rz * 0.035];
+      if (ld[0] * f[0] + ld[1] * f[1] + ld[2] * f[2] < 0.3) { ld[0] = aim[0]; ld[1] = aim[1]; ld[2] = aim[2]; }
+      for (let i = 0; i < 3; i++) ld[i] += (aim[i] - ld[i]) * k;
+      const ll = Math.hypot(ld[0], ld[1], ld[2]) || 1;
+      sp.direction = [ld[0] / ll, ld[1] / ll, ld[2] / ll]; sp.intensity = 15; sp.range = 13; sp.angle = 0.46;
     }
   }
+
+  private lightDir: V3 = [0, 0, -1];
+  /** a short buzz on phones (setting 「振動」) */
+  haptic(p: number[]) { if (this.settings.haptics && this.ui.touch) { try { navigator.vibrate?.(p); } catch { /* ignore */ } } this.pads.rumble(p); }
 
   private autoPitch(t: Target): number {
     // only the floor rail needs the view to dip (spec §10); everything else stays level
@@ -377,7 +399,9 @@ export class Game {
     const h = this.input.held;
     const held = this.world.bikeMode === 'held';
     // A/D step sideways (mouse scheme) — except while pushing the bike, which cannot go sideways: then they turn
-    let side = (h.sideR ? 1 : 0) - (h.sideL ? 1 : 0);
+    const pad = this.pads;
+    const run = h.run || this.input.axis.run || pad.run;
+    let side = ((h.sideR ? 1 : 0) - (h.sideL ? 1 : 0)) || this.input.axis.side || pad.side;
     const sideTurn = held ? -side : 0;
     if (held) side = 0;
     // turning: snappy exponential ramp
@@ -385,15 +409,24 @@ export class Game {
     const keyTurn = ((h.left ? 1 : 0) - (h.right ? 1 : 0)) || sideTurn;
     const turnTarget = (keyTurn !== 0 ? keyTurn : ax.turn) * TURN;
     this.turnVel += (turnTarget - this.turnVel) * (1 - Math.exp(-dt * 18));
+    if (this.backLeft !== 0) { // turning round on the spot: quick, eased at both ends
+      const v = Math.min(9.5, 2.2 + Math.abs(this.backLeft) * 5, 2.2 + (Math.PI - Math.abs(this.backLeft)) * 14), st = Math.sign(this.backLeft) * Math.min(Math.abs(this.backLeft), v * dt);
+      this.yaw += st; this.backLeft -= st; if (Math.abs(this.backLeft) < 1e-4) this.backLeft = 0;
+    }
+    if (pad.lookX || pad.lookY) {
+      const sens = Math.pow(2, (this.settings.lookSens - 0.5) * 2);
+      this.yaw -= pad.lookX * 2.7 * sens * dt;
+      this.lookPitch = clamp(this.lookPitch - pad.lookY * 1.7 * sens * dt, -0.9, 0.7);
+    }
     if (Math.abs(this.turnVel) < 1e-3 && turnTarget === 0) this.turnVel = 0;
     this.yaw += this.turnVel * dt;
     const keyMove = (h.fwd ? 1 : 0) - (h.back ? 1 : 0);
-    const dirMove = keyMove !== 0 ? keyMove : ax.move;
-    const top = (held ? PUSH : WALK) * (h.run ? RUN_MUL : 1) * (dirMove < 0 ? 0.75 : 1);
+    const dirMove = keyMove !== 0 ? keyMove : ax.move || pad.move;
+    const top = (held ? PUSH : WALK) * (run ? RUN_MUL : 1) * (dirMove < 0 ? 0.75 : 1);
     // diagonal (forward + sideways) is no faster than straight
-    const diag = dirMove !== 0 && side !== 0 ? Math.SQRT1_2 : 1;
+    const diag = 1 / Math.max(1, Math.hypot(dirMove, side));
     // ramp the (forward, sideways) velocity as one vector, so a diagonal start is not quicker than a straight one
-    const tv = dirMove * top * diag, ts = side * WALK * SIDE * (h.run ? RUN_MUL : 1) * diag;
+    const tv = dirMove * top * diag, ts = side * WALK * SIDE * (run ? RUN_MUL : 1) * diag;
     const dv = tv - this.vel, ds = ts - this.svel, gap = Math.hypot(dv, ds);
     if (gap > 0) {
       const speeding = Math.hypot(tv, ts) > Math.hypot(this.vel, this.svel) && tv * this.vel + ts * this.svel >= 0;
@@ -401,7 +434,7 @@ export class Game {
       this.vel += (dv / gap) * step; this.svel += (ds / gap) * step;
     }
     // walking re-centres a manual look — but not when the mouse is doing the looking
-    if (!this.input.locked && Math.abs(dirMove) > 0.2 && Math.abs(this.lookPitch) > 0) this.lookPitch *= Math.exp(-dt * 1.6 * Math.abs(dirMove));
+    if (!this.input.locked && !pad.active && Math.abs(dirMove) > 0.2 && Math.abs(this.lookPitch) > 0) this.lookPitch *= Math.exp(-dt * 1.6 * Math.abs(dirMove));
     let moved = 0;
     const speed = Math.hypot(this.vel, this.svel);
     if (speed > 1e-4) {
@@ -438,6 +471,13 @@ export class Game {
         this.onFootstep();
       }
     }
+  }
+
+  private backLeft = 0;
+  /** turn right round (X, the 「後ろ」 button, RB) */
+  turnBack() {
+    if (this.mode !== 'world' || this.ui.isOpen() || this.backLeft !== 0 || this.world.bikeMode === 'held') return;
+    this.backLeft = Math.PI * (this.turnVel < 0 ? -1 : 1); this.lookPitch = 0;
   }
 
   private onFootstep() { this.fx?.footstep(); }
@@ -698,6 +738,7 @@ export class Game {
       case 'tools': this.openTools(); break;
       case 'memo': if (this.save?.items.includes('memo')) this.openMemo(); break;
       case 'light': this.toggleLight(); break;
+      case 'turnback': this.turnBack(); break;
       case 'pause': if (this.heldItem) { this.setHeld(null); this.ui.toast(L('道具をしまった。', 'Put the item away.'), 1400); } else this.openPause(); break;
     }
   }
@@ -715,7 +756,7 @@ export class Game {
     this.renderer.pixelBudget = q === 'low' ? 1.0 : q === 'mid' ? 2.0 : q === 'high' ? 3.6 : 2.4;
     this.renderer.dynamicScale = q === 'auto' ? Game.LEVELS[this.gov.level] : 1;
     this.renderer.setQuality(q === 'auto' ? 'mid' : q);
-    this.input.stickMode = s.stick;
+    this.input.stickMode = s.stick; this.input.stickSide = s.stickSide;
     if (!s.pcMouse && this.input.locked) this.unlockOnPurpose = true;
     this.input.setMouseMode(s.pcMouse);
     document.documentElement.classList.toggle('ctl-pad', !s.stick);
@@ -1015,7 +1056,7 @@ export class Game {
   /** the mouse was captured before a menu/cutscene took it: capture it again when walking resumes */
   private relock = false;
   private updateLockHint() {
-    const show = this.mode === 'world' && !this.ui.isOpen() && !this.paused && this.input.mouseMode && !this.input.touchMode && !this.input.locked && !this.input.dragLook;
+    const show = this.mode === 'world' && !this.ui.isOpen() && !this.paused && this.input.mouseMode && !this.input.touchMode && !this.input.locked && !this.input.dragLook && !this.pads.active;
     if (show === this.lockHintShown) return;
     this.lockHintShown = show;
     const el = document.getElementById('lock-hint');
@@ -1713,30 +1754,10 @@ export class Game {
     // he just looks at you, normal face; then the change; then he comes for the lens
     this.audio.music(null, { fade: 0.3 });
     this.audio.play('caretaker_presence', { gain: 0.6 });
-    const scare = this.settings.jumpScare;
     await this.wait(0.7);
     if (ses !== this.session) return;
-    c.transform();
-    this.audio.sting('st_riser', { gain: 0.95, delay: 0.55 });
-    const near: V3 = [0, EYE - 0.02, EV_Z - 0.55];
-    this.camTo(near, quatLookDir(sub(eye, near)), 0.5);
-    this.fovTarget = 38; this.fovSpeed = 1.0;
-    await this.wait(2.3);
-    if (ses !== this.session) return;
-    if (scare) {
-      c.exaggerate = 0.3;
-      c.pounceAt(near, 0.34, { dist: 0.3, lean: 0.2, rise: 0.1 });
-      this.audio.sting('st_scare', { gain: 1.0 });
-      this.fx.shake = 1.6;
-      this.fovTarget = 52; this.fovSpeed = 7; // widen as he closes: the face distorts and fills the screen
-      this.ui.scareFlash(0.85, this.settings.reduceFlash);
-      await this.wait(0.5);
-    } else {
-      this.audio.swell(1.4, 0.26);
-      c.root.position = [0, 0, c.root.position[2] + 0.3];
-      await this.wait(1.2);
-    }
-    if (ses !== this.session) return;
+    if (!(await this.enc.strike(c, [0, EYE - 0.02, EV_Z - 0.35], false))) return;
+    this.world.faceLight.intensity = 0;
     // hard cut; the line comes up on black
     this.ui.fadeInstant(1);
     this.audio.setDuck(0, 0.02);
@@ -1869,11 +1890,12 @@ export class Game {
 
   private tickBedroom(dt: number) {
     const b = this.bedroom; if (!b) return;
+    if (this.caretakerBed) this.caretakerBed.gaze = b.wake;
     this.caretakerBed?.update(dt);
     if (this.mode === 'bedroom' && !this.ui.isOpen() && !this.bedDone) {
       const h = this.input.held, ax = this.input.axis;
       // right = D / → / E, or the stick pushed right (A/D are 'sideways' keys in the mouse scheme; here they turn)
-      const dir = (h.right || h.sideR || ax.turn < -0.3 ? 1 : 0) - (h.left || h.sideL || ax.turn > 0.3 ? 1 : 0);
+      const dir = (h.right || h.sideR || ax.turn < -0.3 || ax.side > 0.3 || Math.max(this.pads.side, this.pads.lookX) > 0.3 ? 1 : 0) - (h.left || h.sideL || ax.turn > 0.3 || ax.side < -0.3 || Math.min(this.pads.side, this.pads.lookX) < -0.3 ? 1 : 0);
       if (dir !== 0) this.bedIdle = 0; else this.bedIdle += dt;
       let v = dir * 0.42;
       if (this.bedIdle > 9 && b.t < 1) v = 0.25; // accessibility: turn on its own after a while
@@ -1920,14 +1942,21 @@ export class Game {
       this.audio.sting('st_riser', { gain: 0.9, delay: 0.5 });
       await this.wait(2.3);
       if (ses !== this.session) return;
+      this.audio.play('power_cut', { gain: 0.3, rate: 1.2 });
+      this.ui.fadeInstant(1); // the lamp goes out; he is still breathing
+      this.audio.breath(0.17, 1.2, 0.3, 400);
+      await this.wait(1.35);
+      if (ses !== this.session) return;
       if (scare) {
-        c.exaggerate = 0.3;
-        c.pounceAt(this.bedroom!.wake, 0.34, { dist: 0.3, lean: 0.25, rise: 0.12 });
+        c.exaggerate = 0.35; c.convulse = 0; c.armReach = 1;
+        this.camera.fov = (50 * Math.PI) / 180;
+        this.ui.fadeInstant(0); this.haptic([260, 40, 120]);
+        c.pounceAt(this.bedroom!.wake, 0.26, { dist: 0.27, lean: 0.25, rise: 0.12 });
         this.bedZoom = 0; this.bedFov = 54;
         this.audio.sting('st_scare', { gain: 1.0 });
         this.fx.shake = 1.6;
         this.ui.scareFlash(0.85, this.settings.reduceFlash);
-        await this.wait(0.5);
+        await this.wait(0.62);
         if (ses !== this.session) return;
       }
     }

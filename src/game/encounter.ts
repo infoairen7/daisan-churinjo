@@ -118,6 +118,64 @@ export class Encounters {
     return c;
   }
 
+  /** The change and the leap, seen from `cam`. Returns false when the session ended meanwhile. The order matters more than
+   *  the noise: he changes in a low light; the light fails and he is nearer; it fails again, and nothing happens — only
+   *  breathing, close by — until it does. Two light cuts in about three seconds, so it is safe with 点滅軽減 on. */
+  async strike(c: Caretaker, cam: V3, quick: boolean): Promise<boolean> {
+    const g = this.g; const ses = g.session; const a = g.audio; const scare = g.settings.jumpScare;
+    const fl = g.world.faceLight;
+    const look = (speed: number) => { const eye = c.eyeWorld(); g.camTo(cam, quatLookDir(sub(eye, cam)), speed); return eye; };
+    // lit from below the lens: the sockets stay black and the wrinkles stand out
+    const lightFace = (k: number) => {
+      const eye = c.eyeWorld(); const d = sub(eye, cam), l = Math.hypot(d[0], d[2]) || 1;
+      const back = Math.min(0.75, l * 0.8); // distance from the face, toward the lens
+      fl.position = [eye[0] - (d[0] / l) * back + (d[2] / l) * 0.16, eye[1] - 0.42, eye[2] - (d[2] / l) * back - (d[0] / l) * 0.16];
+      fl.intensity = k; fl.color = [0.84, 0.92, 0.86];
+    };
+    c.gaze = cam;
+    let eye = look(quick ? 5 : 2);
+    if (!quick) { c.tiltGoal = 0.3; a.creak(1.1, 0.2, 0); lightFace(0.5); await g.wait(0.9); if (ses !== g.session) return false; }
+    lightFace(1.25);
+    c.transform();
+    a.sting('st_riser', { gain: 0.95, delay: quick ? 0.05 : 0.2 });
+    a.creak(1.6, 0.26, 0.1);
+    g.fovTarget = 44; g.fovSpeed = 1.4;
+    await g.wait(quick ? 1.0 : 1.7);
+    if (ses !== g.session) return false;
+    const dark = async (sec: number) => { g.ui.fadeInstant(1); g.haptic([30]); await g.wait(sec); return ses === g.session; };
+    const root = c.root, to = sub(cam, eye), L = Math.hypot(to[0], to[2]) || 1, dir = [to[0] / L, to[2] / L];
+    const near = (d: number) => { const m = Math.max(0, L - d); root.position = [root.position[0] + dir[0] * m, root.position[1], root.position[2] + dir[1] * m]; };
+    // the light fails; when it returns he is an arm's length away, arms half raised
+    if (L > 1.0) {
+      a.play('power_cut', { gain: 0.4, rate: 1.5 });
+      if (!(await dark(0.34))) return false;
+      near(0.92); c.armReach = 0.55; lightFace(1.0); eye = look(50); g.ui.fadeInstant(0);
+      a.clank(0.12, 0, 900);
+      await g.wait(0.75);
+      if (ses !== g.session) return false;
+    }
+    // dark again. Nothing. Someone breathes.
+    a.play('power_cut', { gain: 0.3, rate: 1.2 });
+    if (!(await dark(0.25))) return false;
+    a.breath(0.17, 1.1, 0.35, 400);
+    await g.wait(scare ? 0.95 + Math.random() * 0.45 : 1.6);
+    if (ses !== g.session || !scare) return ses === g.session;
+    // he was right in front of you
+    c.exaggerate = 0.35; c.armReach = 1.32; c.convulse = 0;
+    const e2 = c.eyeWorld(), t2 = sub(cam, e2), l2 = Math.hypot(t2[0], t2[2]) || 1;
+    if (l2 > 0.62) root.position = [root.position[0] + (t2[0] / l2) * (l2 - 0.62), root.position[1], root.position[2] + (t2[2] / l2) * (l2 - 0.62)];
+    look(50); lightFace(0.85);
+    g.fovTarget = 50; g.fovSpeed = 12;
+    c.pounceAt([cam[0], cam[1] + 0.055, cam[2]], 0.2, { dist: 0.25, lean: 0.16, rise: 0.02 });
+    a.sting('st_scare', { gain: 1.0 });
+    g.fx.shake = 1.9;
+    g.haptic([260, 40, 120]);
+    g.ui.fadeInstant(0);
+    g.ui.scareFlash(0.55, g.settings.reduceFlash);
+    await g.wait(0.62);
+    return ses === g.session;
+  }
+
   /** Face the lens, change, lunge; cut to black and the game over. */
   private async kill(c: Caretaker | null, line: string, opts: { quick?: boolean; cam?: V3 } = {}) {
     const g = this.g; const ses = g.session; const a = g.audio;
@@ -133,29 +191,7 @@ export class Encounters {
       c.turnTo(c.yawToward(cam), opts.quick ? 0.18 : 0.5);
       await g.wait(opts.quick ? 0.2 : 0.5);
       if (ses !== g.session) return;
-      const eye = c.eyeWorld();
-      g.camTo(cam, quatLookDir(sub(eye, cam)), opts.quick ? 5 : 2);
-      // a cold light from just above your eyes, so the face is what you see (not a silhouette against the car lamp)
-      const fl = g.world.faceLight;
-      // (it sits just above the lens, so the face stays lit all the way in when he leaps)
-      fl.position = [cam[0] + (eye[0] - cam[0]) * 0.06, cam[1] + 0.3, cam[2] + (eye[2] - cam[2]) * 0.06];
-      fl.intensity = 2.2;
-      c.transform();
-      a.sting('st_riser', { gain: 0.95, delay: opts.quick ? 0.05 : 0.35 });
-      g.fovTarget = 44; g.fovSpeed = 1.4;
-      await g.wait(opts.quick ? 0.95 : 1.9);
-      if (ses !== g.session) return;
-      fl.intensity = 1.3; // he is about to be a hand's width from the light
-      if (g.settings.jumpScare) {
-        c.exaggerate = 0.3;
-        c.pounceAt(cam, 0.34, { dist: 0.3, lean: 0.2, rise: 0.1 });
-        a.sting('st_scare', { gain: 1.0 });
-        g.fx.shake = 1.6;
-        g.fovTarget = 52; g.fovSpeed = 7;
-        g.ui.scareFlash(0.85, g.settings.reduceFlash);
-        await g.wait(0.5);
-      } else { a.swell(1.4, 0.26); await g.wait(1.2); }
-      if (ses !== g.session) return;
+      if (!(await this.strike(c, cam, !!opts.quick))) return;
     } else {
       a.play('caretaker_presence'); await g.wait(1.2);
       if (ses !== g.session) return;
@@ -431,6 +467,7 @@ export class Encounters {
     await g.wait(2.6);
     if (ses !== g.session) return;
     g.ui.say(L('……何階ですか', '...Which floor?'), 0, L('管理人', 'Caretaker'));
+    if (c) { const f = w.faceLight; f.position = [-0.05, 1.0, EV_Z - 0.05]; f.color = [0.86, 0.92, 0.86]; f.intensity = 0.5; c.tiltGoal = -0.22; }
     // your eyes are drawn to his face while you hesitate
     if (c) { const eye = c.eyeWorld(); g.camTo(RIDE_POS, quatLookDir(sub(eye, RIDE_POS)), 1 / 7.5); g.fovTarget = 55; g.fovSpeed = 0.3; }
     const pick = await this.choose(L('……何階ですか', '...Which floor?'), [
@@ -466,7 +503,8 @@ export class Encounters {
     const g = this.g; const w = g.world; const a = g.audio; const ses = g.session;
     g.camTo(RIDE_POS, quatYawPitch(0.25, -1.05), 2.4);
     g.fovTarget = 65; g.fovSpeed = 1.5;
-    if (c) { c.headTurnSpeed = 0.35; c.headTurnGoal = 0; }
+    if (c) { c.headTurnSpeed = 0.35; c.headTurnGoal = 0; c.tiltGoal = 0; }
+    w.faceLight.intensity = 0;
     await g.wait(3.6);
     if (ses !== g.session) return;
     a.breath(0.06, 1.8, -0.2, 420);
@@ -533,6 +571,8 @@ export class Encounters {
     const wrongNo = mulberry32(g.save.seed ^ 0x3f3f)() < 0.65;
     const said = wrongNo ? MY_SPACE.slice(0, 2) + MY_SPACE[3] + MY_SPACE[2] : MY_SPACE; // 1017 → 1071
     g.ui.say(L(`……${said}番の方ですね？`, `...You're number ${said}, aren't you?`), 0, who);
+    // while you think, his head tips over and he bends down to look at you
+    if (c) { c.tiltGoal = 0.42; c.stoopGoal = 0.34; a.creak(2.6, 0.12, 0); }
     const pick = await this.choose(L(`……${said}番の方ですね？`, `...You're number ${said}, aren't you?`), [
       { id: 'yes', label: L('「はい」', '"Yes."') },
       { id: 'no', label: L(`「いいえ、${MY_SPACE}番です」`, `"No, I'm number ${MY_SPACE}."`) },
@@ -541,6 +581,7 @@ export class Encounters {
     if (ses !== g.session) return;
     const right = wrongNo ? 'no' : 'yes';
     if (pick === right) {
+      if (c) { c.tiltGoal = 0; c.stoopGoal = 0.12; }
       g.ui.say(null);
       await g.wait(1.7);
       if (ses !== g.session) return;

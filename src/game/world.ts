@@ -862,6 +862,8 @@ export class World {
       if (st) {
         const e = Math.max(0.03, this.lightLevel * this.lampNow[i]);
         st.mat.emissiveIntensity = 2.2 * e;
+        const rf = this.scene.strips[i] ||= { x: st.node.position[0], z: st.node.position[2], k: 0 };
+        rf.k = this.lightLevel * this.lampNow[i] * 1.5;
         const gl = 0.35 * e; st.glow.color = [gl, gl, gl, 1];
       }
     }

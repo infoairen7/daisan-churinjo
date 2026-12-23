@@ -129,6 +129,20 @@ const hint3 = await ev(() => document.getElementById('lock-hint').hidden);
 check(hint3, 'classic: no click-to-look hint');
 await ev(() => { const g = window.__p3.game; g.settings.pcMouse = true; g.applySettings(); });
 
+// 6a) v4: X turns round; a (mock) controller walks, looks, steps sideways and opens the items
+await place(); await h.sleep(200); a = await st(); await h.key('KeyX'); await h.sleep(1500); b = await st();
+check(Math.abs(Math.abs(b.yaw - a.yaw) - Math.PI) < 0.02, `X turns round: yaw ${a.yaw} → ${b.yaw}`);
+await ev(() => { window.__gp = { connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) }; navigator.getGamepads = () => [window.__gp]; });
+await place(); await h.sleep(200); a = await st(); await ev(() => { window.__gp.axes = [0, -1, 0, 0]; }); await h.sleep(900); await ev(() => { window.__gp.axes = [0, 0, 0, 0]; }); await h.sleep(300); b = await st();
+check(b.pos[2] < a.pos[2] - 0.5, `controller: left stick walks (z ${a.pos[2]} → ${b.pos[2]})`);
+a = b; await ev(() => { window.__gp.axes = [0, 0, 1, 0]; }); await h.sleep(600); await ev(() => { window.__gp.axes = [0, 0, 0, 0]; }); await h.sleep(200); b = await st();
+check(b.yaw < a.yaw - 0.5, `controller: right stick looks right (yaw ${a.yaw} → ${b.yaw})`);
+await ev(() => { window.__gp.buttons[2].pressed = true; }); await h.sleep(300); await ev(() => { window.__gp.buttons[2].pressed = false; }); await h.sleep(300); s = await st();
+check(s.ui, 'controller: X opens the items');
+await ev(() => { window.__gp.buttons[1].pressed = true; }); await h.sleep(300); await ev(() => { window.__gp.buttons[1].pressed = false; }); await h.sleep(300); s = await st();
+check(!s.ui, 'controller: B closes them');
+await ev(() => { navigator.getGamepads = () => []; });
+
 // 6b) a refused capture right after Esc is the browser's cool-down: not a lasting refusal
 const cool = await ev(() => { const i = window.__p3.game.input; i.lockLostAt = performance.now(); i.lockReqAuto = false; i.lockError(); const a = i.dragLook; i.lockLostAt = -1e9; i.lockError(); const b = i.dragLook; i.lockFailed = false; return [a, b]; });
 check(cool[0] === false && cool[1] === true, `refusal during the cool-down keeps capture on (${cool[0]}), a lasting refusal falls back to drag (${cool[1]})`);

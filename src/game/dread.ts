@@ -64,6 +64,7 @@ export class Dread {
     this.backLight.intensity = 0;
     this.shake = 0;
     this.wheelSpin = 0;
+    this.hidePeek(); this.peekDone.clear(); this.peekAt = 0;
   }
 
   // ------------------------------------------------------------- mood
@@ -118,6 +119,9 @@ export class Dread {
   /** Called when the doors open on a new floor of the main game. */
   arrive(floor: number) {
     this.applyMood();
+    this.hidePeek(); this.peekAt = 24 + Math.random() * 22;
+    // fetch him quietly while you count on 9F, so nothing stalls when he is needed
+    if (floor === 9) this.g.loadCaretaker().catch(() => {});
     // 7F: your bicycle is standing at the far end of the aisle when the doors open
     if (floor === 7 && this.dupState === 'none') { this.g.world.dupBike.root.visible = true; this.dupState = 'shown'; this.dupSeen = 0; }
     if (floor === 7 && this.dupState === 'gone') this.g.world.scrawlNode.visible = true;
@@ -169,10 +173,11 @@ export class Dread {
     this.shake = Math.max(0, this.shake - dt * 1.8);
     if (this.wheelSpin > 0) { this.wheelSpin -= dt; w.rollWheels(-dt * 0.9 * Math.min(1, this.wheelSpin)); }
     if (this.sil && this.sil.root.visible) this.sil.update(dt);
+    if (this.peek && this.peek.root.visible) { this.peek.gaze = g.camera.position; this.peek.update(dt); this.peek.look.glint = this.peekGlint; }
     if (!s || g.mode === 'title') return;
     if (this.warning) {
       this.beatT -= dt;
-      if (this.beatT <= 0) { g.audio.heartbeat(0.32); this.beatT = 1.05; }
+      if (this.beatT <= 0) { g.audio.heartbeat(0.32); g.haptic([28, 230, 18]); this.beatT = 1.05; }
     }
     if (g.mode !== 'world' || !s.flags.authenticated || s.phase === 'EXIT' || g.view !== 'facility') return;
     this.floorT += dt;
@@ -223,6 +228,7 @@ export class Dread {
     }
     if (f === 2) this.updateSilhouette(dt);
     if (f === 7) this.updateDupBike(dt);
+    if (f === 7 || f === 6 || f === 4) this.updatePeek(dt);
 
     // sparse flavour (sound only)
     this.flavorT -= dt;
@@ -286,7 +292,7 @@ export class Dread {
           sil.root.visible = false; sil.resetPose();
           this.backLight.intensity = 0;
           w.dipLamp(0, 0.9); w.dipLamp(3, 0.9); w.dipLamp(1, 0.4); w.dipLamp(4, 0.4);
-          g.audio.sting('st_impact', { gain: 0.75 });
+          g.audio.sting('st_impact', { gain: 0.75 }); g.haptic([200]);
           this.shake = 1.2;
           g.ui.scareFlash(0.55, g.settings.reduceFlash);
         }); },
@@ -299,6 +305,69 @@ export class Dread {
       w.dipLamp(0, 0.7); w.dipLamp(3, 0.7);
       g.wait(this.g.settings.reduceFlash ? 0.35 : 0.08).then(() => { if (this.sil) this.sil.root.visible = false; this.backLight.intensity = 0; });
       if (this.silSeen > 1.15) this.playAt('footstep_left', [p[0] + 1.5, 0, p[2] - 0.3], 0.45, { rate: 0.8, delay: 0.5 });
+    }
+  }
+
+  // ------------------------------------------------------------- v4: someone behind a pillar (7F, 6F, 4F — once each)
+  private peek: Caretaker | null = null;
+  private peekState: 'none' | 'watching' | 'leaving' = 'none';
+  private peekDone = new Set<number>();
+  private peekAt = 30;
+  private peekSeen = 0;
+  private peekT = 0;
+  private peekGlint = 0;
+  private peekHide: V3 = [0, 0, 0];
+  private hidePeek() { if (this.peek) { this.peek.root.visible = false; this.peek.resetPose(); this.peek.look.glint = 0; } this.peekState = 'none'; }
+  /** He stands half behind a pillar you are not looking at, watching. Once you notice, he draws back; there is nobody there. */
+  private updatePeek(dt: number) {
+    const g = this.g; const w = g.world; const f = w.floor;
+    if (this.peekDone.has(f) || !g.caretakerTpl) return;
+    if (this.peekState === 'none') {
+      if (this.floorT < this.peekAt || w.isInsideCar(g.pos) || g.ui.isOpen() || (f === 7 && this.dupState === 'shown')) return;
+      let best: { p: V3; hide: V3; d: number } | null = null;
+      for (const x of [-3.05, 3.05]) for (const z of [-4.4, 0, 4.0]) {
+        const dx = x - g.pos[0], dz = z - g.pos[2], d = Math.hypot(dx, dz);
+        if (d < 4.2 || d > 9.5) continue;
+        if (this.rel([x, 0, z]).front > 0.3) continue; // never appears in view
+        for (const s of [-1, 1]) {
+          const ux = dx / d, uz = dz / d, sx = -uz * s, sz = ux * s; // away from you, and sideways
+          const at = (side: number, back: number): V3 => [x + ux * back + sx * side, 0, z + uz * back + sz * side];
+          const p = at(0.44, 0.5);
+          if (!g.pointFree(p[0], p[2], 0.16)) continue;
+          if (!best || Math.abs(d - 6) < Math.abs(best.d - 6)) best = { p, hide: at(-0.25, 0.62), d };
+        }
+      }
+      if (!best) return;
+      if (!this.peek) { this.peek = new Caretaker(g.caretakerTpl); w.scene.root.add(this.peek.root); }
+      const c = this.peek;
+      c.mixer.stopAll(); c.resetPose(); c.normal();
+      c.root.position = best.p; c.root.quaternion = [0, 0, 0, 1];
+      c.turnTo(c.yawToward(g.pos), 0.01);
+      c.tilt = c.tiltGoal = 0.2; c.stoop = 0.3;
+      c.root.visible = true;
+      this.peekHide = best.hide; this.peekState = 'watching'; this.peekSeen = 0; this.peekT = 0; this.peekGlint = 0.16;
+      // a small sound behind you, so you turn round
+      this.playAt('footstep_left', best.p, 0.85, { rate: 0.72 });
+      this.clankAt(best.p, 0.1);
+      return;
+    }
+    const c = this.peek!; const r = this.rel(c.root.position);
+    this.peekT += dt;
+    if (this.peekState === 'watching') {
+      c.turnTo(c.yawToward(g.pos), 0.05);
+      if (r.front > 0.9) {
+        if (this.peekSeen === 0) { g.audio.sting('st_whisper', { gain: 0.5, pan: r.pan }); g.haptic([40]); }
+        this.peekSeen += dt;
+      }
+      if (this.peekSeen > 1.05 || (r.dist < 3 && r.front > 0) || this.peekT > 40) {
+        if (this.peekSeen === 0) { this.hidePeek(); this.peekAt = this.floorT + 12; return; } // never noticed: try again later
+        this.peekState = 'leaving';
+        c.walkTo(this.peekHide, 0.55, () => {
+          const p = this.peekHide; this.hidePeek(); this.peekDone.add(f);
+          w.dipLamp(1, 0.5); w.dipLamp(4, 0.5);
+          this.playAt('footstep_right', p, 0.7, { rate: 0.8 });
+        });
+      }
     }
   }
 

@@ -70,6 +70,11 @@ export class Material {
    *  tile: metres per repeat of the fine layer; strength: colour variation 0..1; wet: damp floor patches 0..1;
    *  ao: darkening where walls meet the floor and ceiling 0..1 */
   detail: { tile: number; strength: number; wet: number; ao: number } | null = null;
+  /** v4: the caretaker's skin, hair and clothes (shader CHAR). kind: 0 cloth, 1 face (features placed in head space),
+   *  2 plain skin (hands), 3 eye; t: 0 = the old man, 1 = what he becomes. Shared by reference between clones. */
+  char: { t: number; rim: number; glint: number } | null = null;
+  charKind = 0;
+  noShadow = false;
   constructor(name = 'mat') { this.name = name; }
   clone(name = this.name): Material {
     const m = new Material(name);
@@ -165,6 +170,12 @@ export class Camera {
     m4Mul(this.viewProj, this.proj, this.view);
     m4Invert(this.invViewProj, this.viewProj);
   }
+  /** square frustum with exactly this vertical angle (shadow maps) */
+  updateSquare(fov: number) {
+    m4Invert(this.view, m4Compose(m4(), this.position, this.quaternion, [1, 1, 1]));
+    m4Perspective(this.proj, fov, 1, this.near, this.far);
+    m4Mul(this.viewProj, this.proj, this.view);
+  }
   forward(): V3 { return quatRotate(this.quaternion, [0, 0, -1]); }
   /** Ray through normalised device coords (-1..1). */
   ray(ndcX: number, ndcY: number): { origin: V3; dir: V3 } {
@@ -186,6 +197,10 @@ export class Scene {
   ambient = 1;
   envSpec = 0.6;
   points: PointLight[] = [];
+  /** v4: ceiling tubes mirrored in the damp floor (x, z, brightness), drawn only for floor points between minZ and maxZ */
+  strips: { x: number; z: number; k: number }[] = [];
+  stripY = 2.58;
+  stripZ: [number, number] = [-7, 5];
   spot: SpotLight = { position: [0, 0, 0], direction: [0, 0, -1], color: [1, 0.97, 0.9], intensity: 0, range: 12, angle: 0.5, enabled: false };
   fogColor: V3 = [0.01, 0.01, 0.012];
   fogDensity = 0.04;

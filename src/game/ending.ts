@@ -2,6 +2,7 @@
 import type { ModelTemplate, ModelInstance } from '../engine/gltf';
 import { Mixer } from '../engine/anim';
 import { Scene, Node, Material, boxGeometry, meshNode, planeGeometry } from '../engine/scene';
+import { dressCaretaker, JAW_DROP, type Look } from './horror';
 import { type V3, type Q, quatAxisAngle, quatLookDir, quatSlerp, quatMul, quatRotate, hexLinear, sub, add, scale, len, clamp } from '../engine/math';
 
 export class Caretaker {
@@ -10,9 +11,11 @@ export class Caretaker {
   root: Node;
   /** joint rotations as authored, so procedural poses (arms out, walking legs) never carry over */
   private rest = new Map<Node, Q>();
+  look: Look;
   constructor(tpl: ModelTemplate) {
     this.inst = tpl.instantiate();
     this.root = this.inst.root;
+    this.look = dressCaretaker(this.inst, tpl);
     this.mixer = new Mixer(this.inst);
     for (const n of this.inst.nodes) if (n !== this.root) this.rest.set(n, [...n.quaternion] as Q);
   }
@@ -35,6 +38,7 @@ export class Caretaker {
   /** Transform once, hold the end pose, then the terror_hold loop. */
   transform(onDone?: () => void) {
     this.mixer.stopAll();
+    this.convulse = 1; this.stoop = 0.2; this.stoopGoal = null; this.tiltGoal = 0;
     this.mixer.play('transform_terror', {
       clamp: true,
       onFinish: () => { this.mixer.play('terror_hold', { loop: true }); onDone?.(); },
@@ -43,10 +47,11 @@ export class Caretaker {
   /** Seated variant: keep the seated body clip, swap only the face/head clip. */
   transformSeated() {
     this.mixer.stop('normal_blink');
+    this.convulse = 0.7;
     this.mixer.play('transform_terror', { clamp: true, onFinish: () => this.mixer.play('terror_hold', { loop: true }) });
   }
   seated() {
-    this.mixer.stopAll();
+    this.mixer.stopAll(); this.stoop = 0.05;
     // seated_breathe drives torso/legs; normal_blink drives the face — compatible per CLAUDE_REPLACEMENT.md
     this.mixer.play('seated_breathe', { loop: true });
     this.mixer.play('normal_blink', { loop: true });
@@ -76,7 +81,69 @@ export class Caretaker {
     this.lunge(sub(eyeTo, off), dur, { rise: opts.rise ?? 0.06, lean, onDone: opts.onDone });
   }
   get lunging() { return !!this.lungeS; }
-  resetPose() { for (const [n, q] of this.rest) n.quaternion = [...q] as Q; this.armReach = 0; this.twitch = 0; this.exaggerate = 0; this.lungeS = null; this.headBase = null; this.walkS = null; this.turnS = null; this.headTurn = 0; this.headTurnGoal = 0; this.headRoll = 0; this.legPhase = 0; this.legAmt = 0; }
+  resetPose() { for (const [n, q] of this.rest) n.quaternion = [...q] as Q; this.armReach = 0; this.twitch = 0; this.exaggerate = 0; this.lungeS = null; this.headBase = null; this.walkS = null; this.turnS = null; this.headTurn = 0; this.headTurnGoal = 0; this.headRoll = 0; this.legPhase = 0; this.legAmt = 0; this.convulse = 0; this.stoop = 0.12; this.stoopGoal = null; this.tilt = 0; this.tiltGoal = 0; this.gaze = null; this.teethBase = null; this.jerk = [0, 0, 0]; this.jerkGoal = [0, 0, 0]; this.look.t = 0; }
+
+  // ---------------------------------------------------------------- v4: posture, eyes, the wrong movements
+  /** back bent forward (radians); the head stays up and looks out from under the brow */
+  stoop = 0.12;
+  /** world point his eyes follow (null = straight ahead) */
+  gaze: V3 | null = null;
+  /** 0..1 sudden snaps of the head and shoulders once he has changed */
+  convulse = 0;
+  private jerk: V3 = [0, 0, 0];
+  private jerkGoal: V3 = [0, 0, 0];
+  private jerkT = 0;
+  /** slow sideways tilt of the head (radians), eased toward tiltGoal; stoopGoal likewise for the back */
+  tilt = 0;
+  tiltGoal = 0;
+  stoopGoal: number | null = null;
+  private breathP = 0;
+  private teethBase: V3 | null = null;
+  private eyeRest: [Node, V3][] | null = null;
+  private lateUpdate(dt: number, head: Node | null) {
+    this.tilt += Math.sign(this.tiltGoal - this.tilt) * Math.min(Math.abs(this.tiltGoal - this.tilt), dt * 0.13);
+    if (this.stoopGoal !== null) this.stoop += (this.stoopGoal - this.stoop) * Math.min(1, dt * 0.5);
+    this.breathP += dt * (this.look.t > 0.5 ? 5.2 : 1.5);
+    const sp = this.inst.node('spine');
+    if (sp && this.stoop) {
+      const lean = quatAxisAngle([1, 0, 0], -(this.stoop + Math.sin(this.breathP) * 0.012));
+      sp.quaternion = this.legAmt > 0 ? quatMul(sp.quaternion, lean) : lean;
+    }
+    // the snaps: hold still, then be somewhere else
+    if (this.convulse > 0 && !this.lungeS) {
+      this.jerkT -= dt;
+      if (this.jerkT <= 0) {
+        this.jerkT = Math.random() < 0.35 ? 0.07 + Math.random() * 0.08 : 0.3 + Math.random() * 0.5;
+        const a = this.convulse;
+        this.jerkGoal = [(Math.random() - 0.35) * 0.3 * a, (Math.random() - 0.5) * 0.45 * a, (Math.random() < 0.5 ? -1 : 1) * (0.12 + Math.random() * 0.4) * a];
+      }
+    } else this.jerkGoal = [0, 0, 0];
+    for (let i = 0; i < 3; i++) { const d = this.jerkGoal[i] - this.jerk[i]; this.jerk[i] += Math.sign(d) * Math.min(Math.abs(d), dt * 9); }
+    if (head) {
+      const [x, y, z] = this.jerk;
+      head.quaternion = quatMul(quatMul(quatAxisAngle([1, 0, 0], this.stoop * 0.8), head.quaternion), quatMul(quatAxisAngle([0, 1, 0], y), quatMul(quatAxisAngle([1, 0, 0], x), quatAxisAngle([0, 0, 1], z + this.tilt))));
+      if (this.convulse > 0 && this.armReach === 0 && this.legAmt === 0) {
+        for (const [n, sg] of [['shoulder_L', 1], ['shoulder_R', -1]] as const) {
+          const s = this.inst.node(n); if (s) s.quaternion = quatMul(quatAxisAngle([1, 0, 0], 0.1 + Math.abs(z) * 0.5), quatAxisAngle([0, 0, 1], sg * (0.08 + y * 0.3)));
+        }
+      }
+    }
+    // how far the change has gone drives the skin, and the lower teeth follow the jaw
+    const w = head?.morphWeights;
+    if (w && this.root.visible) this.look.t = clamp(w[0], 0, 1);
+    const lt = this.inst.node('teeth_lower');
+    if (lt && w) { this.teethBase = [...lt.position] as V3; lt.position = [lt.position[0], lt.position[1] - JAW_DROP * 0.86 * Math.max(0, w[0]), lt.position[2] + 0.004 * Math.max(0, w[0])]; }
+    // eyes
+    if (!this.eyeRest) this.eyeRest = ['iris_0', 'pupil_0', 'iris_1', 'pupil_1'].map((n) => this.inst.node(n)).filter((n): n is Node => !!n).map((n) => [n, [...n.position] as V3]);
+    let ox = 0, oy = 0;
+    if (this.gaze && head) {
+      const q = head.world, p = head.worldPos();
+      const d = sub(this.gaze, p), l = len(d) || 1;
+      ox = clamp(((d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / l) * 0.006, -0.0045, 0.0045);
+      oy = clamp(((d[0] * q[4] + d[1] * q[5] + d[2] * q[6]) / l) * 0.004, -0.0022, 0.0026);
+    }
+    for (const [n, r] of this.eyeRest) n.position = [r[0] + ox, r[1] + oy, r[2]];
+  }
 
   // ---------------------------------------------------------------- v2: walking, turning, the head (procedural; the model has no walk clip)
   /** head yaw (radians, + = toward his left) eased toward headTurnGoal at headTurnSpeed rad/s */
@@ -104,6 +171,7 @@ export class Caretaker {
   update(dt: number) {
     const head = this.inst.node('head');
     if (head && this.headBase) head.quaternion = this.headBase; // undo last frame's jitter
+    if (this.teethBase) { const n = this.inst.node('teeth_lower'); if (n) n.position = this.teethBase; }
     this.mixer.update(dt);
     // walking: ease in/out along the floor, a small bob, legs swinging from the hips
     const W = this.walkS;
@@ -188,6 +256,7 @@ export class Caretaker {
         if (ti >= 0) n.morphWeights[ti] = Math.min(1 + this.exaggerate, n.morphWeights[ti] * (1 + this.exaggerate));
       }
     }
+    this.lateUpdate(dt, head);
   }
 }
 

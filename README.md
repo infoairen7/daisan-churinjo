@@ -21,6 +21,7 @@
 - PCはキーボードとマウス（画面をクリックすると、マウスを動かすだけで見回せます）、スマホは左下のスティックと画面ドラッグ（横画面推奨。設定で十字キーにも切り替え可）。外部ライブラリを使わない自前の WebGL2 エンジンで動いています。
 - Ver.2.1：スマホでの動きと画質を改善。視点はなめらかに、高リフレッシュレート画面では一定のフレームレートで、重い端末では解像度を少しずつ下げて保ちます（設定の「描画品質：自動」）。コンクリートの汚れや濡れた床、物の足元の影を追加。
 - Ver.2.2：PCの操作を一般的なPCゲームの形に。画面をクリックするとマウスで見回せて（Esc で解除）、A／D は横歩き、クリックで調べる。斜め移動の速さをそろえ、メニューを閉じると自動でマウス操作に戻ります。
+- Ver.2.3：管理人の変貌・動き・襲撃を作り直し、7F・6F・4F に「柱の陰の人影」を追加。スマホのライトが物の影を落とし、濡れた床に蛍光灯が映ります。「ライト」「後ろ」ボタン（X で振り返る）、大きく倒して早歩き、スティック横歩きの設定、ゲームコントローラー、振動に対応。
 
 ## 操作
 
@@ -104,5 +105,6 @@ It's 11 p.m. and you only came back for your bike on the tenth floor. A power cu
 - PC: keyboard and mouse — click the view, then just move the mouse to look (Esc lets go); W/S walk, A/D strafe, click or Space to inspect. Phones: an analog stick in the lower left plus drag to look (landscape recommended; the old D-pad is in Settings). Custom WebGL2 engine, no external libraries.
 - Ver.2.1: smoother on phones — the view turns smoothly, high-refresh screens get an even frame rate, slower devices lower the resolution step by step instead of stuttering (Settings → Graphics: Auto). Concrete stains, damp floors and contact shadows.
 - Ver.2.2: PC controls like most PC games — click to capture the mouse and look around, A/D strafe, left click inspects, diagonal walking no faster than straight, the mouse is taken back automatically when a menu closes. The old scheme (A/D turn, drag to look) is in Settings → PC controls.
+- Ver.2.3: the caretaker's change, movement and attack are rebuilt, and someone now watches from behind a pillar on 7F, 6F and 4F. The phone light casts real shadows and wet floors mirror the tubes. New: Light and Behind buttons (X turns round on PC), push the stick far forward to walk faster, a sideways-stick setting, game controllers, vibration.
 - Build: `npm install && npm run build:web` (Node 18+). Tests: `npm run build:debug`, then `tools/playtest*.mjs` (Playwright).
 - License: MIT. Code, text and music made with the help of Claude, Anthropic's AI.

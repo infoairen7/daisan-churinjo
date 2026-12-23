@@ -44,6 +44,19 @@ check(s4.axis.move === 0 && s4.axis.turn === 0, 'stick released → axes zero');
 const rest = await ev(() => document.getElementById('stick').classList.contains('is-active'));
 check(!rest, 'stick returns to rest');
 
+// 2b) v4: far forward = walk faster; sideways option; the light and 「後ろ」 buttons
+await touch('touchStart', [[110, 300, 1]]); await touch('touchMove', [[110, 200, 1]]); await h.sleep(200);
+check((await st()).axis.run === true, 'stick far forward → walk faster'); await touch('touchEnd', []); await h.sleep(300);
+await ev(() => { const g = window.__p3.game; g.settings.stickSide = true; g.applySettings(); g.pos = [0.2, 1.65, 1.5]; g.yaw = 0; });
+await touch('touchStart', [[110, 300, 1]]); await touch('touchMove', [[160, 300, 1]]); await h.sleep(900); await touch('touchEnd', []); await h.sleep(300);
+{ const q = await st(); check(q.pos[0] > 0.5 && Math.abs(q.yaw) < 0.01, `sideways option: x ${q.pos[0]}, yaw ${q.yaw}`); }
+await ev(() => { const g = window.__p3.game; g.settings.stickSide = false; g.applySettings(); g.pos = [0.2, 1.65, 1.5]; });
+const btn = async (id) => { const r = await ev((id) => { const b = document.getElementById(id).getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2, b.width]; }, id); await touch('touchStart', [[r[0], r[1], 7]]); await h.sleep(60); await touch('touchEnd', []); return r; };
+const lb = await btn('btn-light'); await h.sleep(300);
+check(lb[2] > 40 && await ev(() => window.__p3.game.lightOn), 'light button turns the phone light on'); await h.shot('touch_light'); await btn('btn-light');
+await btn('btn-back'); await h.sleep(1500);
+check(Math.abs(Math.abs((await st()).yaw) - Math.PI) < 0.02, '「後ろ」 turns round'); await ev(() => { window.__p3.game.yaw = 0; });
+
 // 3) drag to look on the right half: the view keeps turning a little after the finger stops (smoothing), then settles
 const y0 = (await st()).yaw;
 await touch('touchStart', [[700, 200, 2]]);

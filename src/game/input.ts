@@ -12,7 +12,7 @@ type Held = Record<MoveKey, boolean> & { run: boolean; sideL: boolean; sideR: bo
 export type KeyAction =
   | { type: 'interact' } | { type: 'tools' } | { type: 'pause' } | { type: 'memo' } | { type: 'light' }
   | { type: 'nav'; dir: 'up' | 'down' | 'left' | 'right' } | { type: 'digit'; d: number } | { type: 'backspace' }
-  | { type: 'enter' };
+  | { type: 'enter' } | { type: 'turnback' };
 
 export class Input {
   held: Held = { fwd: false, back: false, left: false, right: false, run: false, sideL: false, sideR: false };
@@ -32,7 +32,9 @@ export class Input {
   /** the last look movement came from the captured mouse (applied raw, own sensitivity) */
   lookLocked = false;
   /** analog stick: move -1..1 (forward +), turn -1..1 (left +); 0 when the stick is not held */
-  axis = { move: 0, turn: 0 };
+  axis = { move: 0, turn: 0, side: 0, run: false };
+  /** stick left/right steps sideways instead of turning (turn by dragging the right side) */
+  stickSide = false;
   /** touch movement with the stick (false = the four buttons); set from the settings */
   stickMode = true;
   /** the last look drag came from a mouse (smoothed less: a mouse is already precise) */
@@ -67,7 +69,7 @@ export class Input {
     };
     const restStick = () => {
       if (!stickEl) return;
-      stickEl.classList.remove('is-active'); stickEl.style.left = ''; stickEl.style.top = ''; stickEl.style.bottom = '';
+      stickEl.classList.remove('is-active', 'is-run'); stickEl.style.left = ''; stickEl.style.top = ''; stickEl.style.bottom = '';
       if (knob) knob.style.transform = '';
     };
     const stickMove = (x: number, y: number) => {
@@ -80,12 +82,17 @@ export class Input {
       // dead zone, then a gentle curve: small thumb movements give fine turns, the rim gives full speed
       const shape = (v: number) => { const a = Math.abs(v); if (a < 0.14) return 0; const k = (a - 0.14) / 0.86; return Math.sign(v) * Math.pow(Math.min(1, k), 1.35); };
       this.axis.move = shape(-dy / STICK_R);
-      this.axis.turn = shape(-dx / STICK_R);
+      const lr = shape(-dx / STICK_R);
+      this.axis.turn = this.stickSide ? 0 : lr; this.axis.side = this.stickSide ? -lr : 0;
+      // pushed well past the rim, mostly forward: walk faster
+      this.axis.run = d > STICK_R * 1.4 && this.axis.move > 0.6;
+      stickEl?.classList.toggle('is-run', this.axis.run);
     };
+    const zeroAxis = () => { this.axis.move = 0; this.axis.turn = 0; this.axis.side = 0; this.axis.run = false; };
     const stickEnd = (e: PointerEvent) => {
       if (!stick || stick.id !== e.pointerId) return false;
       const tap = stick.far < 12 && performance.now() - stick.t0 < 300;
-      stick = null; this.axis.move = 0; this.axis.turn = 0; restStick();
+      stick = null; zeroAxis(); restStick();
       if (tap) this.onTap(e.clientX, e.clientY, 'touch');
       return true;
     };
@@ -141,8 +148,8 @@ export class Input {
       if (moved <= 20 && performance.now() - down.t < 450) this.onTap(e.clientX, e.clientY, down.type);
       down = null;
     });
-    canvas.addEventListener('pointercancel', (e) => { if (stick?.id === e.pointerId) { stick = null; this.axis.move = 0; this.axis.turn = 0; restStick(); } down = null; drag = null; });
-    this.releaseStick = () => { stick = null; this.axis.move = 0; this.axis.turn = 0; restStick(); };
+    canvas.addEventListener('pointercancel', (e) => { if (stick?.id === e.pointerId) { stick = null; zeroAxis(); restStick(); } down = null; drag = null; });
+    this.releaseStick = () => { stick = null; zeroAxis(); restStick(); };
     // captured mouse: every movement looks around, no button needed
     document.addEventListener('mousemove', (e) => {
       if (!this.locked) return;
@@ -237,6 +244,7 @@ export class Input {
     if (code === 'Escape') { e.preventDefault(); this.onKey({ type: 'pause' }, e); return; }
     if (code === 'KeyI') { this.onKey({ type: 'tools' }, e); return; }
     if (code === 'KeyM') { this.onKey({ type: 'memo' }, e); return; }
+    if (code === 'KeyX') { this.onKey({ type: 'turnback' }, e); return; }
     if (code === 'KeyF') { this.onKey({ type: 'light' }, e); return; }
     if (code === 'Backspace' || code === 'Delete') { e.preventDefault(); this.onKey({ type: 'backspace' }, e); return; }
     const d = /^(Digit|Numpad)([0-9])$/.exec(code) || (/^[0-9]$/.test(k) ? [k, '', k] : null);
