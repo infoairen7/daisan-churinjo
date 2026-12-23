@@ -57,7 +57,7 @@ if (web) {
   const headPart = page.slice(0, cut).replace(/<title>[^<]*<\/title>/, '');
   const bodyPart = page.slice(cut);
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-  const img = shareUrl + 'ogp.jpg';
+  const img = shareUrl + 'ogp-v23.jpg';
   const head = [
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">',
@@ -73,7 +73,7 @@ if (web) {
     `<meta property="og:image" content="${img}">`,
     '<meta property="og:image:width" content="1200">',
     '<meta property="og:image:height" content="630">',
-    '<meta property="og:image:alt" content="第３駐輪場 — 非常灯だけが点く深夜の駐輪場 / Bicycle Parking No.3">',
+    '<meta property="og:image:alt" content="第３駐輪場 — 首をかしげてこちらを見る管理人と、三つの返事 / Bicycle Parking No.3">',
     '<meta property="og:locale" content="ja_JP">',
     '<meta property="og:locale:alternate" content="en_US">',
     '<meta name="twitter:card" content="summary_large_image">',
@@ -84,7 +84,7 @@ if (web) {
   writeFileSync(`${out}/index.html`, `<!doctype html>\n<html lang="ja">\n<head>\n${head}\n${headPart.trim()}\n</head>\n<body>\n${bodyPart}\n</body>\n</html>\n`);
   writeFileSync(`${out}/.nojekyll`, '');
   cpSync('public/favicon.svg', `${out}/favicon.svg`);
-  if (existsSync('media/ogp.jpg')) cpSync('media/ogp.jpg', `${out}/ogp.jpg`);
+  if (existsSync('media/ogp.jpg')) { cpSync('media/ogp.jpg', `${out}/ogp.jpg`); cpSync('media/ogp.jpg', `${out}/ogp-v23.jpg`); } // new name: X keeps an old image under the old one
 } else {
   writeFileSync(`${out}/index.html`, page);
   writeFileSync(`${out}/local.html`, `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"></head><body>\n${page}\n</body></html>`);
